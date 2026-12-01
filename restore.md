@@ -49,6 +49,9 @@ profiles:
       restic_repository: /backup-configuration
       restic_password_file: /root/.restic-password
       paths: [/root/backup-script]
+    destination:
+      path: /backup-configuration
+      remote: s3backup:backups/s001/backup-configuration
 ```
 
 | Option | Rôle |

@@ -287,9 +287,19 @@ impl<'a> ServerRestoreAction<'a> {
 
     /// Dossier distant d'un profil, transposé vers le serveur demandé.
     fn remote_dir_for(&self, config: &AppConfig, profile: &BackupProfile, server: &str) -> DomainResult<String> {
-        let remote = config.remote_of_profile(profile).ok_or_else(|| {
+        let remote = profile.destination.remote.clone().or_else(|| {
+            let storage = config.settings.storage.as_ref()?;
+            if profile.profile_type == ProfileType::Restic {
+                storage
+                    .config_remote
+                    .clone()
+                    .or_else(|| Some(storage.remote.clone()))
+            } else {
+                Some(storage.remote.clone())
+            }
+        }).ok_or_else(|| {
             DomainError::Config(format!(
-                "Profil '{}' : aucune cible distante (ni 'destination.remote' ni 'settings.storage.remote')",
+                "Profil '{}' : aucune cible distante (ni 'destination.remote' ni 'settings.storage.remote/config_remote')",
                 profile.name
             ))
         })?;
@@ -754,8 +764,18 @@ impl<'a> ServerRestoreAction<'a> {
             )
         })?;
 
-        // Télécharger le dépôt restic du serveur cible
-        let remote = self.remote_dir_for(bootstrap, rp, server)?;
+        // Télécharger le dépôt restic du serveur cible (config_remote, pas le remote des dumps)
+        let remote = rp
+            .destination
+            .remote
+            .clone()
+            .or_else(|| storage_cfg.config_remote.clone())
+            .ok_or_else(|| {
+                DomainError::Config(
+                    "Aucune cible distante de configuration trouvée (destination.remote du profil restic ou settings.storage.config_remote)".to_string(),
+                )
+            })?;
+        let remote = bootstrap.remote_for_server(&remote, server)?;
         let local_repo = dest_dir.join(format!("restic-config-{}", rp.name));
         self.storage.download_dir(
             &remote,
