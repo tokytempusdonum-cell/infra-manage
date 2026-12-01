@@ -89,9 +89,10 @@ impl FilesystemProvider {
                 let gz = tar_builder.into_inner().map_err(|e| {
                     DomainError::Storage(format!("Échec de clôture de l'archive tar : {}", e))
                 })?;
-                gz.finish().map_err(|e| {
+                let w = gz.finish().map_err(|e| {
                     DomainError::Storage(format!("Échec de compression GZIP : {}", e))
                 })?;
+                Self::close_writer(w, output_file)?;
             }
             CompressionAlgorithm::Zstd => {
                 debug!("[LOG FILESYSTEM] Archivage avec compression ZSTD");
@@ -104,17 +105,19 @@ impl FilesystemProvider {
                 let zstd = tar_builder.into_inner().map_err(|e| {
                     DomainError::Storage(format!("Échec de clôture de l'archive tar : {}", e))
                 })?;
-                zstd.finish().map_err(|e| {
+                let w = zstd.finish().map_err(|e| {
                     DomainError::Storage(format!("Échec de compression ZSTD : {}", e))
                 })?;
+                Self::close_writer(w, output_file)?;
             }
             CompressionAlgorithm::None => {
                 debug!("[LOG FILESYSTEM] Archivage sans compression");
                 let mut tar_builder = Builder::new(writer);
                 self.populate_tar(&mut tar_builder, sources, &patterns)?;
-                tar_builder.finish().map_err(|e| {
+                let w = tar_builder.into_inner().map_err(|e| {
                     DomainError::Storage(format!("Échec de clôture de l'archive tar : {}", e))
                 })?;
+                Self::close_writer(w, output_file)?;
             }
         }
 
@@ -125,6 +128,26 @@ impl FilesystemProvider {
             metadata.len()
         );
         Ok(metadata.len())
+    }
+
+    /// Vide le tampon d'écriture et force l'écriture sur disque, en remontant les erreurs.
+    ///
+    /// Sans cela, le vidage implicite à la destruction du `BufWriter` ignore les erreurs
+    /// (disque plein...) : une archive tronquée serait alors considérée comme valide.
+    fn close_writer(writer: BufWriter<File>, output_file: &Path) -> DomainResult<()> {
+        let file = writer.into_inner().map_err(|e| {
+            DomainError::Storage(format!(
+                "Échec d'écriture de l'archive {:?} : {}",
+                output_file,
+                e.error()
+            ))
+        })?;
+        file.sync_all().map_err(|e| {
+            DomainError::Storage(format!(
+                "Échec de synchronisation sur disque de l'archive {:?} : {}",
+                output_file, e
+            ))
+        })
     }
 
     /// Rapproche et ajoute les entrées de fichiers dans le builder tar en respectant les exclusions.

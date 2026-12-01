@@ -61,3 +61,28 @@ fn test_execute_to_file_does_not_block_on_large_stderr() {
     assert_eq!(size, 5);
     assert_eq!(fs::read_to_string(&out).unwrap(), "data\n");
 }
+
+#[test]
+fn test_create_archive_reports_write_errors_instead_of_truncating() {
+    use backup_cli::core::model::CompressionConfig;
+    use backup_cli::providers::filesystem_provider::FilesystemProvider;
+
+    let full = std::path::Path::new("/dev/full");
+    if !full.exists() {
+        return; // /dev/full (écritures en ENOSPC) indisponible sur cette plateforme
+    }
+    let env = TestEnvironment::new();
+    let src = env.temp_dir.path().join("small");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.txt"), "petit fichier").unwrap();
+
+    // Archive de quelques Ko : elle tient dans le tampon d'écriture, l'erreur n'apparaît qu'au vidage.
+    for compression in [
+        None,
+        Some(CompressionConfig { enabled: true, algorithm: CompressionAlgorithm::Gzip, level: None }),
+        Some(CompressionConfig { enabled: true, algorithm: CompressionAlgorithm::Zstd, level: None }),
+    ] {
+        let res = FilesystemProvider::new().create_archive(&[src.clone()], full, &[], compression.as_ref());
+        assert!(res.is_err(), "disque plein non détecté ({:?})", compression.map(|c| c.algorithm));
+    }
+}

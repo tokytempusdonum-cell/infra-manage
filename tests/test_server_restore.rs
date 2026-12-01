@@ -602,3 +602,33 @@ fn test_mysql_verification_never_puts_password_in_arguments() {
     }
     assert!(fx.exec.calls().iter().any(|c| c.args.iter().any(|a| a == "SHOW TABLES;")));
 }
+
+#[test]
+fn test_postgres_verification_checks_the_database_actually_restored() {
+    let mut fx = fixture();
+    let p = fx.config.profiles.iter_mut().find(|p| p.name == "authentik").unwrap();
+    p.source.database = None;
+    p.source.username = Some("authentik".into());
+    let report = run(&fx, &opts("authentik"));
+    assert_eq!(report.failed(), 0, "{}", report.render());
+
+    let restore = fx.exec.calls().into_iter().find(|c| c.args.iter().any(|a| a == "pg_restore")).unwrap();
+    let restore_db = &restore.args[restore.args.iter().position(|a| a == "-d").unwrap() + 1];
+    let verify = fx.exec.calls().into_iter().find(|c| c.args.iter().any(|a| a == "psql")).unwrap();
+    let verify_db = &verify.args[verify.args.iter().position(|a| a == "-d").unwrap() + 1];
+    assert_eq!(restore_db, "postgres");
+    assert_eq!(verify_db, restore_db, "la vérification doit porter sur la base restaurée");
+}
+
+#[test]
+fn test_start_uses_application_directory_regardless_of_case() {
+    let mut fx = fixture();
+    let p = fx.config.profiles.iter_mut().find(|p| p.name == "authentik").unwrap();
+    p.application = Some("Authentik".into()); // dossier découvert : /opt/authentik
+    let mut o = opts("Authentik");
+    o.start = true;
+    let report = run(&fx, &o);
+    assert_eq!(report.failed(), 0, "{}", report.render());
+    let up = fx.exec.find("docker", "compose");
+    assert_eq!(up[0].args[2], fx.apps_root.join("authentik").display().to_string());
+}
