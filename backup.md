@@ -15,7 +15,7 @@ sudo install -m 0755 infra-manage-v*-x86_64-unknown-linux-gnu/infra-manage /usr/
 - Installe `infra-manage`, `rclone`, `restic` et `docker` sur le serveur.
 - Prépare ton fichier de configuration, par exemple `/root/backup-script/backup.yml`.
 - Vérifie que la config rclone existe (`rclone_config`) et que le fichier du mot de passe restic existe (`restic_password_file`).
-- Mets les variables des mots de passe de bases (`GHOST_DB_PASSWORD`, etc.) et du webhook dans un fichier `.env` placé **dans le même dossier que `backup.yml`**. Il est chargé automatiquement. Les variables déjà définies dans le shell restent prioritaires.
+- Mets les variables des mots de passe de bases (`GHOST_DB_PASSWORD`, etc.) et du webhook dans un fichier `.env.backup` placé **dans le même dossier que `backup.yml`**. Il est chargé automatiquement. Les variables déjà définies dans le shell restent prioritaires.
 - Dans le profil `configs`, mets bien `destination.path: /backup-configuration`. Sans cette ligne, le dépôt restic n'est jamais envoyé sur S3.
 
 **2. Définir quoi sauvegarder (dans backup.yml)**
@@ -65,7 +65,7 @@ rclone lsf s3backup:backups/s001/backup-configuration
 **Tester les notifications**
 
 ```
-# SLACK_WEBHOOK_URL peut être défini dans /root/backup-script/.env
+# SLACK_WEBHOOK_URL peut être défini dans /root/backup-script/.env.backup
 infra-manage -c /root/backup-script/backup.yml notify test
 infra-manage -c /root/backup-script/backup.yml notify test --message "Message personnalisé"
 ```

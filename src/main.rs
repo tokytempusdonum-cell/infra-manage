@@ -17,7 +17,7 @@ use backup_cli::providers::storage_provider::DiskStorageEngine;
 fn main() {
     let cli = Cli::parse();
 
-    // Charge le .env du dossier de la configuration avant toute lecture de variables.
+    // Charge le .env.backup du dossier de la configuration avant toute lecture de variables.
     let dotenv_error = env_loader::load_dotenv_for_config(&cli.config)
         .err()
         .map(|error| error.to_string());
@@ -44,7 +44,7 @@ fn main() {
     init_logging(&log_level, log_file.as_deref());
 
     if let Some(error) = dotenv_error {
-        warn!("[LOG MAIN] Impossible de charger le fichier .env : {}", error);
+        warn!("[LOG MAIN] Impossible de charger le fichier .env.backup : {}", error);
     }
 
     let executor = SystemCommandExecutor::new();

@@ -6,7 +6,7 @@
 //! - `actions` : cas d'usage d'orchestration métier.
 //! - `cli` : interface en ligne de commande.
 //! - `logging` : journalisation centralisée.
-//! - `env_loader` : chargement du `.env` situé à côté de la configuration.
+//! - `env_loader` : chargement du `.env.backup` situé à côté de la configuration.
 
 pub mod actions;
 pub mod cli;

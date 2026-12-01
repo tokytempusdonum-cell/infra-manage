@@ -8,7 +8,7 @@ settings:
   # Profils différents = exécution en parallèle possible ; même profil = refusé s'il tourne déjà.
   lock_file: /var/lock/infra-manage.lock
 
-  # SLACK_WEBHOOK_URL et les mots de passe sont lus dans le .env du même dossier que ce fichier.
+  # SLACK_WEBHOOK_URL et les mots de passe sont lus dans le .env.backup du même dossier que ce fichier.
   notifications:
     enabled: true
     slack_webhook_env: SLACK_WEBHOOK_URL
