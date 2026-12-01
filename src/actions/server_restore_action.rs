@@ -732,6 +732,122 @@ impl<'a> ServerRestoreAction<'a> {
             Err(e) => report.push(app, &label, StepStatus::Failed, e.to_string()),
         }
     }
+
+    /// Télécharge `backup.yml` et `.env.backup` du serveur distant depuis son backup de configuration.
+    ///
+    /// Retourne `(backup_yml_path, env_backup_path_optionnel)`. Les fichiers sont extraits
+    /// dans `dest_dir`. Utilise la config bootstrap (stockage/rclone/restic) pour accéder au S3.
+    pub fn fetch_remote_config_files(
+        &self,
+        bootstrap: &AppConfig,
+        server: &str,
+        dest_dir: &Path,
+    ) -> DomainResult<(PathBuf, Option<PathBuf>)> {
+        let storage_cfg = self.storage_cfg(bootstrap)?;
+        let extra = storage_cfg.rclone_args();
+
+        let config_profiles = bootstrap.config_profiles();
+        let rp = config_profiles.first().ok_or_else(|| {
+            DomainError::Config(
+                "Aucun profil restic dans la config bootstrap : impossible de télécharger backup.yml/.env.backup distant"
+                    .to_string(),
+            )
+        })?;
+
+        // Télécharger le dépôt restic du serveur cible
+        let remote = self.remote_dir_for(bootstrap, rp, server)?;
+        let local_repo = dest_dir.join(format!("restic-config-{}", rp.name));
+        self.storage.download_dir(
+            &remote,
+            &local_repo,
+            &storage_cfg.config_max_duration,
+            &extra,
+        )?;
+
+        let mut profile = (*rp).clone();
+        profile.source.restic_repository = Some(local_repo.to_string_lossy().to_string());
+        // Utiliser le mot de passe restic de la bootstrap si le fichier local du profil n'existe pas
+        if let Some(pwd_file) = &profile.source.restic_password_file {
+            if !pwd_file.exists() {
+                // garder tel quel; RESTIC_PASSWORD_FILE sera défini par build_envs, restic échouera clairement
+                warn!(
+                    "[LOG RESTORE] Fichier mot de passe restic introuvable localement: {:?}",
+                    pwd_file
+                );
+            }
+        }
+
+        let provider = ResticProvider::new(self.executor);
+        let snapshot = provider.pick_snapshot(&profile, None)?;
+
+        let backup_yml = self.find_and_restore_file(
+            &provider,
+            &profile,
+            &snapshot,
+            "backup.yml",
+            &["/root/backup-script/backup.yml", "/etc/infra-manage/backup.yml"],
+            dest_dir,
+        )?;
+
+        let env_backup = self
+            .find_and_restore_file(
+                &provider,
+                &profile,
+                &snapshot,
+                ".env.backup",
+                &["/root/backup-script/.env.backup", "/etc/infra-manage/.env.backup"],
+                dest_dir,
+            )
+            .ok();
+
+        Ok((backup_yml, env_backup))
+    }
+
+    fn find_and_restore_file(
+        &self,
+        provider: &ResticProvider<'_>,
+        profile: &BackupProfile,
+        snapshot: &str,
+        filename: &str,
+        preferred_paths: &[&str],
+        dest_dir: &Path,
+    ) -> DomainResult<PathBuf> {
+        // Essayer les chemins préférés d'abord, sinon restic find
+        let mut candidates: Vec<String> = preferred_paths.iter().map(|s| s.to_string()).collect();
+        if let Ok(found) = provider.find_in_snapshot(profile, snapshot, filename) {
+            for p in found {
+                if !candidates.iter().any(|c| c == &p) {
+                    candidates.push(p);
+                }
+            }
+        }
+
+        // Tenter de restaurer chaque candidat; on garde le premier qui existe après restore
+        for candidate in &candidates {
+            let restore_target = dest_dir.join("extracted");
+            let _ = fs::create_dir_all(&restore_target);
+            let includes = vec![candidate.clone()];
+            if provider
+                .restore_filtered(profile, snapshot, &restore_target, &includes)
+                .is_ok()
+            {
+                // restic restore --target <dir> recrée le chemin complet sous <dir>
+                let restored = restore_target.join(candidate.trim_start_matches('/'));
+                if restored.exists() {
+                    let out = dest_dir.join(filename);
+                    let _ = fs::create_dir_all(dest_dir);
+                    fs::copy(&restored, &out)?;
+                    return Ok(out);
+                }
+            }
+        }
+
+        Err(DomainError::Storage(format!(
+            "Fichier '{}' introuvable dans le snapshot de configuration (candidats: {})",
+            filename,
+            candidates.join(", ")
+        )))
+    }
 }
 
 /// Raccourcit un identifiant de snapshot pour l'affichage.

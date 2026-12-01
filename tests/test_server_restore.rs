@@ -102,6 +102,8 @@ impl CommandExecutor for FakeExecutor {
                     .collect();
                 ok(&lines.join("\n"))
             }
+            "restic" if args[0] == "find" => ok("[]"),
+            "restic" if args[0] == "restore" => ok(""),
             _ => ok(""),
         }
     }

@@ -529,6 +529,63 @@ impl<'a> ResticProvider<'a> {
         dirs.dedup();
         Ok(dirs)
     }
+
+    /// Recherche des fichiers par nom dans un snapshot (restic find --json).
+    pub fn find_in_snapshot(
+        &self,
+        profile: &BackupProfile,
+        snapshot_id: &str,
+        pattern: &str,
+    ) -> DomainResult<Vec<String>> {
+        let envs_owned = self.build_envs(profile)?;
+        let envs_ref: Vec<(&str, &str)> = envs_owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+
+        let args = ["find", "--json", "--snapshot", snapshot_id, pattern];
+        let output = self.executor.execute("restic", &args, &envs_ref)?;
+        if !output.success {
+            return Err(DomainError::Execution {
+                command: "restic find".to_string(),
+                message: format!("Échec de restic find : {}", output.stderr),
+                exit_code: Some(output.exit_code),
+            });
+        }
+
+        let mut matches: Vec<String> = Vec::new();
+        // restic find --json may output a JSON array or line-delimited JSON objects depending on version.
+        let trimmed = output.stdout.trim();
+        if trimmed.is_empty() {
+            return Ok(matches);
+        }
+        if let Ok(arr) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if let Some(list) = arr.as_array() {
+                for item in list {
+                    if let Some(p) = item.get("path").and_then(|v| v.as_str()) {
+                        matches.push(p.to_string());
+                    } else if let Some(hits) = item.get("matches").and_then(|v| v.as_array()) {
+                        for m in hits {
+                            if let Some(p) = m.get("path").and_then(|v| v.as_str()) {
+                                matches.push(p.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for line in trimmed.lines() {
+                if let Ok(item) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(p) = item.get("path").and_then(|v| v.as_str()) {
+                        matches.push(p.to_string());
+                    }
+                }
+            }
+        }
+        matches.sort();
+        matches.dedup();
+        Ok(matches)
+    }
 }
 
 

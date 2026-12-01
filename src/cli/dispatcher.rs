@@ -15,7 +15,10 @@ use crate::cli::args::{
 };
 use crate::core::abstract_traits::{CommandExecutor, LockService, NotificationService, StorageEngine};
 use crate::core::exceptions::{DomainError, DomainResult};
+use crate::core::model::AppConfig;
+use crate::env_loader;
 use crate::providers::restic_provider::ResticProvider;
+use tracing::{info, warn};
 
 /// Aiguilleur central exécutant les commandes demandées.
 pub struct CommandDispatcher<'a> {
@@ -47,6 +50,146 @@ impl<'a> CommandDispatcher<'a> {
             p.as_path()
         } else {
             cli_default
+        }
+    }
+
+    /// Résout la configuration à utiliser pour une restauration serveur.
+    ///
+    /// Si la config locale cible déjà le serveur demandé, on l'utilise telle quelle.
+    /// Sinon, on télécharge `backup.yml` et `.env.backup` depuis le backup de
+    /// configuration du serveur distant, puis on charge cette config.
+    fn resolve_server_config(
+        &self,
+        bootstrap: &AppConfig,
+        server: &str,
+        bootstrap_path: &Path,
+    ) -> DomainResult<AppConfig> {
+        let local_server = bootstrap.current_server_name();
+        if local_server.as_deref() == Some(server) {
+            return Ok(bootstrap.clone());
+        }
+
+        info!(
+            "[LOG RESTORE] Config locale ({:?}) différente du serveur cible '{}' — tentative de téléchargement de backup.yml/.env.backup depuis S3",
+            local_server, server
+        );
+
+        let work_dir = bootstrap
+            .settings
+            .backup_directory
+            .join(format!(".bootstrap-{}", server));
+        std::fs::create_dir_all(&work_dir)?;
+
+        let action = ServerRestoreAction::new(self.executor, self.storage);
+        let fetch = action.fetch_remote_config_files(bootstrap, server, &work_dir);
+        let (backup_yml, env_backup) = match fetch {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(
+                    "[LOG RESTORE] Impossible de télécharger backup.yml/.env.backup distant ({}). Utilisation de la config bootstrap locale.",
+                    e
+                );
+                let _ = bootstrap_path;
+                return Ok(bootstrap.clone());
+            }
+        };
+
+        if let Some(_env_path) = &env_backup {
+            match env_loader::load_dotenv_for_config(&backup_yml) {
+                Ok(Some(p)) => info!("[LOG RESTORE] .env.backup chargé: {:?}", p),
+                Ok(None) => info!("[LOG RESTORE] Aucun .env.backup chargé à côté du backup.yml téléchargé"),
+                Err(e) => {
+                    return Err(DomainError::Config(format!(
+                        "Impossible de charger .env.backup téléchargé: {}",
+                        e
+                    )))
+                }
+            }
+        } else {
+            info!("[LOG RESTORE] Aucun .env.backup trouvé dans le backup de configuration distant");
+        }
+
+        let mut fetched = match ValidateConfigAction::execute(&backup_yml) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!(
+                    "[LOG RESTORE] backup.yml distant invalide ({}). Utilisation de la config bootstrap locale.",
+                    e
+                );
+                let _ = bootstrap_path;
+                return Ok(bootstrap.clone());
+            }
+        };
+
+        // Patcher les chemins locaux (rclone/restic) avec ceux de la bootstrap si les chemins distants n'existent pas
+        self.patch_local_paths(&mut fetched, bootstrap);
+
+        info!(
+            "[LOG RESTORE] Configuration distante chargée depuis {:?} (serveur {})",
+            backup_yml, server
+        );
+        let _ = bootstrap_path;
+        Ok(fetched)
+    }
+
+    fn patch_local_paths(&self, fetched: &mut AppConfig, bootstrap: &AppConfig) {
+        // rclone_config
+        if let (Some(f_storage), Some(b_storage)) =
+            (fetched.settings.storage.as_mut(), bootstrap.settings.storage.as_ref())
+        {
+            if let Some(rc) = &f_storage.rclone_config {
+                if !rc.exists() {
+                    if let Some(b_rc) = &b_storage.rclone_config {
+                        if b_rc.exists() {
+                            info!("[LOG RESTORE] rclone_config patché: {:?} -> {:?}", rc, b_rc);
+                            f_storage.rclone_config = Some(b_rc.clone());
+                        }
+                    }
+                }
+            } else if b_storage.rclone_config.as_ref().map(|p| p.exists()).unwrap_or(false) {
+                f_storage.rclone_config = b_storage.rclone_config.clone();
+            }
+        }
+
+        // restic password files in restic profiles
+        let bootstrap_pwds: Vec<(String, PathBuf)> = bootstrap
+            .config_profiles()
+            .iter()
+            .filter_map(|p| {
+                p.source
+                    .restic_password_file
+                    .as_ref()
+                    .map(|f| (p.name.clone(), f.clone()))
+            })
+            .collect();
+        let bootstrap_pwd_fallback = bootstrap_pwds.first().map(|(_, p)| p.clone());
+
+        for p in &mut fetched.profiles {
+            if p.profile_type != crate::core::model::ProfileType::Restic {
+                continue;
+            }
+            let needs_patch = p
+                .source
+                .restic_password_file
+                .as_ref()
+                .map(|f| !f.exists())
+                .unwrap_or(true);
+            if needs_patch {
+                let replacement = bootstrap_pwds
+                    .iter()
+                    .find(|(n, _)| n == &p.name)
+                    .map(|(_, p)| p.clone())
+                    .or_else(|| bootstrap_pwd_fallback.clone());
+                if let Some(rep) = replacement {
+                    if rep.exists() {
+                        info!(
+                            "[LOG RESTORE] restic_password_file patché pour '{}': {:?}",
+                            p.name, rep
+                        );
+                        p.source.restic_password_file = Some(rep);
+                    }
+                }
+            }
         }
     }
 
@@ -182,7 +325,17 @@ impl<'a> CommandDispatcher<'a> {
             },
             Commands::Restore(args) => match args.command {
                 Some(RestoreSubcommands::List { server }) => {
-                    let config = ValidateConfigAction::execute(default_config)?;
+                    let bootstrap = ValidateConfigAction::execute(default_config).map_err(|e| {
+                        if !default_config.exists() {
+                            DomainError::Config(format!(
+                                "Config '{}' introuvable. Pour restaurer un serveur distant sans son backup.yml/.env.backup, fournissez une config bootstrap avec -c (accès S3/rclone + profil restic).",
+                                default_config.display()
+                            ))
+                        } else {
+                            e
+                        }
+                    })?;
+                    let config = self.resolve_server_config(&bootstrap, &server, default_config)?;
                     let listing =
                         ServerRestoreAction::new(self.executor, self.storage).list(&config, &server)?;
                     println!("{}", listing.render());
@@ -220,7 +373,17 @@ impl<'a> CommandDispatcher<'a> {
                         DomainError::Config("--application <nom|all> est requis avec --server".to_string())
                     })?;
                     let before = args.before.as_deref().map(parse_before).transpose()?;
-                    let config = ValidateConfigAction::execute(default_config)?;
+                    let bootstrap = ValidateConfigAction::execute(default_config).map_err(|e| {
+                        if !default_config.exists() {
+                            DomainError::Config(format!(
+                                "Config '{}' introuvable. Pour restaurer un serveur distant sans son backup.yml/.env.backup, fournissez une config bootstrap avec -c (accès S3/rclone + profil restic).",
+                                default_config.display()
+                            ))
+                        } else {
+                            e
+                        }
+                    })?;
+                    let config = self.resolve_server_config(&bootstrap, &server, default_config)?;
                     let options = ServerRestoreOptions {
                         server,
                         application,

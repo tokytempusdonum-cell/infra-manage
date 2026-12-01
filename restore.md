@@ -6,30 +6,49 @@ rangées par serveur sur S3 (`backups/s001/…`, `backups/s002/…`).
 ## Prérequis sur la machine de remplacement
 
 - `infra-manage`, `rclone`, `restic`, `docker` installés.
-- Le fichier `backup.yml` **du serveur d'origine** (il contient les profils, conteneurs et mots de
-  passe à utiliser). Il est dans les sauvegardes de configuration (`/root/backup-script`).
-- La config rclone (`settings.storage.rclone_config`) et le fichier mot de passe restic
-  (`restic_password_file`) du serveur d'origine.
-- Les variables d'environnement des mots de passe de bases (`password_env`) positionnées.
-- Dans `backup.yml`, le profil restic `configs` doit avoir `destination.path` (le dépôt restic envoyé
-  sur S3), sinon la configuration n'est pas sur S3.
+- Une **config bootstrap** (`-c bootstrap.yml`) avec les accès S3/rclone (`settings.storage.rclone_config`, `remote`, `config_remote`) et un profil restic de configuration (`restic_password_file`). Ce peut être la config de n’importe quel serveur du même stockage S3.
+- La commande `restore --server ...` télécharge automatiquement le `backup.yml` et le `.env.backup` du serveur source depuis son backup de configuration S3, puis restaure les applications demandées.
+- Les fichiers de mot de passe restic et la config rclone référencés doivent être présents localement sur la machine de remplacement.
+- Les variables d'environnement des mots de passe de bases (`password_env`) doivent être disponibles (elles sont chargées depuis le `.env.backup` téléchargé quand il est présent).
+- Dans le backup de configuration, le profil restic `configs` doit avoir `destination.path` (le dépôt restic envoyé sur S3), sinon la configuration n'est pas sur S3.
 
 ## Commandes
 
 ```bash
-# Que contient S3 pour ce serveur ? (dernière sauvegarde de chaque profil)
-infra-manage -c backup.yml restore list --server s001
+# Que contient S3 pour ce serveur ? (télécharge d'abord son backup.yml/.env.backup si nécessaire)
+infra-manage -c bootstrap.yml restore list --server s001
 
 # Simulation : rien n'est téléchargé ni modifié
-infra-manage -c backup.yml restore --server s001 --application authentik --dry-run
+infra-manage -c bootstrap.yml restore --server s001 --application authentik --dry-run
 
 # Une application, plusieurs, ou toutes
-infra-manage -c backup.yml restore --server s001 --application authentik --start
-infra-manage -c backup.yml restore --server s001 --application authentik,ghost --start
-infra-manage -c backup.yml restore --server s001 --application all --start
+infra-manage -c bootstrap.yml restore --server s001 --application authentik --start
+infra-manage -c bootstrap.yml restore --server s001 --application authentik,ghost --start
+infra-manage -c bootstrap.yml restore --server s001 --application all --start
 
 # État à une date donnée (UTC) : le plus récent antérieur à cette date
-infra-manage -c backup.yml restore --server s001 --application ghost --before 2026-11-12
+infra-manage -c bootstrap.yml restore --server s001 --application ghost --before 2026-11-12
+```
+
+Exemple minimal de `bootstrap.yml` sur la machine de remplacement (accès S3 + mot de passe restic local) :
+
+```yaml
+version: 1
+settings:
+  backup_directory: /backup
+  lock_file: /var/lock/infra-manage.lock
+  applications_root: /opt
+  storage:
+    rclone_config: /root/.config/rclone/rclone.conf
+    remote: s3backup:backups/s001/backup
+    config_remote: s3backup:backups/s001/backup-configuration
+profiles:
+  - name: configs
+    type: restic
+    source:
+      restic_repository: /backup-configuration
+      restic_password_file: /root/.restic-password
+      paths: [/root/backup-script]
 ```
 
 | Option | Rôle |
