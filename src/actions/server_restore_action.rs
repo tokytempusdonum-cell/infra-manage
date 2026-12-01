@@ -402,12 +402,23 @@ impl<'a> ServerRestoreAction<'a> {
             .clone()
             .unwrap_or_else(|| config.settings.backup_directory.join(format!(".restore-{}", opts.server)));
 
+        // Helper: résolution insensible à la casse vers le nom canonique (connu ou découvert)
+        let canonical = |name: &str, known: &std::collections::BTreeMap<String, Vec<&BackupProfile>>, discovered: &[String]| -> String {
+            if let Some(k) = known.keys().find(|k| k.eq_ignore_ascii_case(name)) {
+                return k.clone();
+            }
+            if let Some(d) = discovered.iter().find(|d| d.eq_ignore_ascii_case(name)) {
+                return d.clone();
+            }
+            name.to_string()
+        };
+
         // 1. Sources de configuration (dépôts restic) : téléchargement et découverte des applications.
         let mut config_sources: Vec<ConfigSource> = Vec::new();
         let mut names: BTreeSet<String> = if all {
             known.keys().cloned().collect()
         } else {
-            requested.iter().cloned().collect()
+            requested.iter().map(|r| canonical(r, &known, &[])).collect()
         };
 
         if config.config_profiles().is_empty() {
@@ -428,6 +439,17 @@ impl<'a> ServerRestoreAction<'a> {
                     Ok(src) => {
                         if all {
                             names.extend(src.discovered.iter().cloned());
+                        } else {
+                            // Re-canonicaliser avec les noms découverts dans le snapshot
+                            let discovered_all: Vec<String> = config_sources
+                                .iter()
+                                .flat_map(|s| s.discovered.iter().cloned())
+                                .chain(src.discovered.iter().cloned())
+                                .collect();
+                            names = requested
+                                .iter()
+                                .map(|r| canonical(r, &known, &discovered_all))
+                                .collect();
                         }
                         config_sources.push(src);
                     }
@@ -440,22 +462,35 @@ impl<'a> ServerRestoreAction<'a> {
         let apps_root = config.settings.applications_root.clone();
         let mut approved: Vec<String> = Vec::new();
         for app in &names {
-            let in_profiles = known.contains_key(app);
-            let in_snapshot = config_sources
+            let known_key = known.keys().find(|k| k.eq_ignore_ascii_case(app));
+            let in_profiles = known_key.is_some();
+            let discovered_name = config_sources
                 .iter()
-                .any(|s| s.discovered.iter().any(|d| d == app));
+                .flat_map(|s| s.discovered.iter())
+                .find(|d| d.eq_ignore_ascii_case(app));
+            let in_snapshot = discovered_name.is_some();
+            // Nom canonique : profil connu > découvert dans snapshot > demandé
+            let app_canonical = known_key
+                .cloned()
+                .or_else(|| discovered_name.cloned())
+                .unwrap_or_else(|| app.clone());
+
             if !in_profiles && !in_snapshot && !opts.dry_run {
-                report.push(app, "application", StepStatus::Failed,
+                report.push(&app_canonical, "application", StepStatus::Failed,
                     format!("introuvable : aucun profil '{}' et aucun dossier {}/{} dans la configuration sauvegardée de '{}'",
-                        app, apps_root.display(), app, opts.server));
+                        app_canonical, apps_root.display(), app_canonical, opts.server));
                 continue;
             }
             let mut present: Vec<PathBuf> = Vec::new();
-            let app_dir = apps_root.join(app);
+            let app_dir = apps_root.join(&app_canonical);
             if exists_non_empty(&app_dir) {
                 present.push(app_dir);
             }
-            for p in known.get(app).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let known_profiles = known_key
+                .and_then(|k| known.get(k))
+                .map(|v| v.as_slice())
+                .unwrap_or(&[]);
+            for p in known_profiles {
                 if p.profile_type == ProfileType::Filesystem {
                     for path in p.source.paths.iter().flatten() {
                         if exists_non_empty(path) {
@@ -466,15 +501,15 @@ impl<'a> ServerRestoreAction<'a> {
             }
             if !present.is_empty() && !opts.force && !opts.dry_run {
                 let list: Vec<String> = present.iter().map(|p| p.display().to_string()).collect();
-                report.push(app, "protection", StepStatus::Failed,
+                report.push(&app_canonical, "protection", StepStatus::Failed,
                     format!("déjà présente sur cette machine ({}) : ajouter --force pour écraser", list.join(", ")));
                 continue;
             }
             if !present.is_empty() && opts.dry_run && !opts.force {
-                report.push(app, "protection", StepStatus::Planned,
+                report.push(&app_canonical, "protection", StepStatus::Planned,
                     "déjà présente sur cette machine : --force serait nécessaire pour l'écraser");
             }
-            approved.push(app.clone());
+            approved.push(app_canonical);
         }
 
         // 3. Configuration : un seul restic restore par dépôt, limité aux applications approuvées.
@@ -485,8 +520,11 @@ impl<'a> ServerRestoreAction<'a> {
             } else {
                 approved
                     .iter()
-                    .filter(|a| src.discovered.iter().any(|d| d == *a))
-                    .map(|a| apps_root.join(a).display().to_string())
+                    .filter(|a| src.discovered.iter().any(|d| d.eq_ignore_ascii_case(a)))
+                    .map(|a| {
+                        let dir_name = src.discovered.iter().find(|d| d.eq_ignore_ascii_case(a)).unwrap_or(a);
+                        apps_root.join(dir_name).display().to_string()
+                    })
                     .collect()
             };
             if !opts.include_system && includes.is_empty() {
@@ -498,7 +536,7 @@ impl<'a> ServerRestoreAction<'a> {
             match res {
                 Ok(()) => {
                     for app in &approved {
-                        if opts.include_system || src.discovered.iter().any(|d| d == app) {
+                        if opts.include_system || src.discovered.iter().any(|d| d.eq_ignore_ascii_case(app)) {
                             report.push(app, &label, StepStatus::Done, format!("snapshot {} restauré ({})", short(&src.snapshot), scope));
                         }
                     }
@@ -514,7 +552,11 @@ impl<'a> ServerRestoreAction<'a> {
         // 4. Fichiers uploadés, démarrage, bases de données — application par application.
         let mut remote_cache: HashMap<String, Vec<String>> = HashMap::new();
         for app in &approved {
-            let profiles: Vec<&BackupProfile> = known.get(app).cloned().unwrap_or_default();
+            let profiles: Vec<&BackupProfile> = known
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(app))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
 
             for p in profiles.iter().filter(|p| p.profile_type == ProfileType::Filesystem) {
                 self.restore_uploads(config, p, app, opts, &work_dir, cfg, &extra, &mut remote_cache, &mut report);

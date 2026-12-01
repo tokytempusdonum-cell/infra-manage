@@ -962,6 +962,7 @@ impl BackupProfile {
 
 impl AppConfig {
     /// Regroupe les profils (hors restic) par application, triés par nom d'application.
+    /// Le regroupement est insensible à la casse : `Redmine` et `redmine` sont la même application.
     pub fn applications(&self) -> std::collections::BTreeMap<String, Vec<&BackupProfile>> {
         let mut map: std::collections::BTreeMap<String, Vec<&BackupProfile>> =
             std::collections::BTreeMap::new();
@@ -970,7 +971,17 @@ impl AppConfig {
             .iter()
             .filter(|p| p.profile_type != ProfileType::Restic)
         {
-            map.entry(p.application_name().to_string()).or_default().push(p);
+            let app = p.application_name();
+            let key = map
+                .keys()
+                .find(|k| k.eq_ignore_ascii_case(app))
+                .cloned();
+            match key {
+                Some(k) => map.entry(k).or_default().push(p),
+                None => {
+                    map.entry(app.to_string()).or_default().push(p);
+                }
+            }
         }
         map
     }
