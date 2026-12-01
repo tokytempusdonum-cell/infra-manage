@@ -341,6 +341,34 @@ impl<'a> CommandDispatcher<'a> {
                     println!("{}", listing.render());
                     Ok(())
                 }
+                Some(RestoreSubcommands::Config { server }) => {
+                    let bootstrap = ValidateConfigAction::execute(default_config).map_err(|e| {
+                        if !default_config.exists() {
+                            DomainError::Config(format!(
+                                "Config '{}' introuvable. Fournissez une config bootstrap avec -c (accès S3/rclone + profil restic).",
+                                default_config.display()
+                            ))
+                        } else {
+                            e
+                        }
+                    })?;
+                    let work_dir = bootstrap
+                        .settings
+                        .backup_directory
+                        .join(format!(".bootstrap-{}", server));
+                    std::fs::create_dir_all(&work_dir)?;
+                    let action = ServerRestoreAction::new(self.executor, self.storage);
+                    let (backup_yml, env_backup) =
+                        action.fetch_remote_config_files(&bootstrap, &server, &work_dir)?;
+                    println!("# backup.yml récupéré depuis le serveur '{}' ({})\n", server, backup_yml.display());
+                    let content = std::fs::read_to_string(&backup_yml)?;
+                    println!("{}", content);
+                    match env_backup {
+                        Some(p) => println!("# .env.backup récupéré: {} (contenu non affiché, contient des secrets)", p.display()),
+                        None => println!("# .env.backup: non trouvé dans le backup de configuration"),
+                    }
+                    Ok(())
+                }
                 Some(RestoreSubcommands::Run {
                     backup_id,
                     config: opt_cfg,

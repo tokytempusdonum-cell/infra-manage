@@ -174,6 +174,13 @@ pub enum RestoreSubcommands {
         server: String,
     },
 
+    /// Affiche le backup.yml (et le chemin du .env.backup) récupéré depuis le backup de configuration d'un serveur.
+    Config {
+        /// Serveur d'origine des sauvegardes (ex: s001).
+        #[arg(long)]
+        server: String,
+    },
+
     /// Restaure une sauvegarde locale (complète ou partielle) identifiée par son ID.
     Run {
         /// Identifiant de la sauvegarde à restaurer.
