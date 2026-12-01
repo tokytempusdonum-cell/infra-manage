@@ -779,10 +779,114 @@ impl<'a> ServerRestoreAction<'a> {
             Ok(file) if opts.dry_run => report.push(app, &label, StepStatus::Planned, format!("restaurerait {}", file)),
             Ok(file) => {
                 info!("[LOG RESTORE] Base '{}' restaurée depuis {}", profile.name, file);
-                report.push(app, &label, StepStatus::Done, file)
+                let verify = self.verify_database_restore(profile);
+                let detail = match verify {
+                    Some(v) if !v.trim().is_empty() => format!("{}\n{}", file, v),
+                    _ => file,
+                };
+                report.push(app, &label, StepStatus::Done, detail)
             }
             Err(e) => report.push(app, &label, StepStatus::Failed, e.to_string()),
         }
+    }
+
+    /// Vérification best-effort après restauration DB : liste les tables/collections.
+    fn verify_database_restore(&self, profile: &BackupProfile) -> Option<String> {
+        let src = &profile.source;
+        let container = src.container_name.as_deref()?;
+        let user = src.username.as_deref().unwrap_or(match profile.profile_type {
+            ProfileType::Postgres => "postgres",
+            ProfileType::Mysql | ProfileType::Mariadb => "root",
+            ProfileType::Mongo => "admin",
+            _ => return None,
+        });
+        let db = src.database.as_deref().unwrap_or(user);
+
+        let (cmd, args, envs): (&str, Vec<String>, Vec<(String, String)>) = match profile.profile_type {
+            ProfileType::Postgres => (
+                "docker",
+                vec![
+                    "exec".into(), "-i".into(),
+                    "-e".into(), "PGPASSWORD".into(),
+                    container.into(),
+                    "psql".into(), "-U".into(), user.into(), "-d".into(), db.into(),
+                    "-c".into(), "\\dt".into(),
+                ],
+                self.db_password_env(profile),
+            ),
+            ProfileType::Mysql | ProfileType::Mariadb => {
+                let client = if profile.profile_type == ProfileType::Mariadb { "mariadb" } else { "mysql" };
+                (
+                    "docker",
+                    vec![
+                        "exec".into(), "-i".into(),
+                        container.into(),
+                        client.into(), "-u".into(), user.into(),
+                        format!("-p{}", self.db_password_plain(profile).unwrap_or_default()),
+                        db.into(), "-e".into(), "SHOW TABLES;".into(),
+                    ],
+                    vec![],
+                )
+            }
+            ProfileType::Mongo => (
+                "docker",
+                vec![
+                    "exec".into(), "-i".into(), container.into(),
+                    "mongosh".into(), "--quiet".into(), "--eval".into(),
+                    "db.getCollectionNames().join('\\n')".into(), db.into(),
+                ],
+                vec![],
+            ),
+            _ => return None,
+        };
+
+        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let env_refs: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        match self.executor.execute(cmd, &arg_refs, &env_refs) {
+            Ok(out) if out.success => {
+                let text = out.stdout.trim();
+                let preview: String = text.lines().take(20).collect::<Vec<_>>().join("\n");
+                Some(format!("Vérification DB ({}):\n{}", db, preview))
+            }
+            Ok(out) => Some(format!("Vérification DB échouée: {}", out.stderr.trim())),
+            Err(e) => Some(format!("Vérification DB impossible: {}", e)),
+        }
+    }
+
+    fn db_password_env(&self, profile: &BackupProfile) -> Vec<(String, String)> {
+        let src = &profile.source;
+        if let Some(env_name) = &src.password_env {
+            if let Ok(val) = std::env::var(env_name) {
+                if !val.is_empty() {
+                    return vec![("PGPASSWORD".to_string(), val)];
+                }
+            }
+        }
+        if let Some(file) = &src.password_file {
+            if let Ok(val) = std::fs::read_to_string(file) {
+                let v = val.trim().to_string();
+                if !v.is_empty() {
+                    return vec![("PGPASSWORD".to_string(), v)];
+                }
+            }
+        }
+        vec![]
+    }
+
+    fn db_password_plain(&self, profile: &BackupProfile) -> Option<String> {
+        let src = &profile.source;
+        if let Some(env_name) = &src.password_env {
+            if let Ok(val) = std::env::var(env_name) {
+                if !val.is_empty() { return Some(val); }
+            }
+        }
+        if let Some(file) = &src.password_file {
+            if let Ok(val) = std::fs::read_to_string(file) {
+                let v = val.trim().to_string();
+                if !v.is_empty() { return Some(v); }
+            }
+        }
+        None
     }
 
     /// Télécharge `backup.yml` et `.env.backup` du serveur distant depuis son backup de configuration.
