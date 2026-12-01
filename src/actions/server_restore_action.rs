@@ -521,7 +521,7 @@ impl<'a> ServerRestoreAction<'a> {
             }
 
             let dbs: Vec<&&BackupProfile> = profiles.iter().filter(|p| is_database(p.profile_type)).collect();
-            if opts.start && !dbs.is_empty() {
+            if opts.start {
                 let dir = apps_root.join(app);
                 self.start_application(app, &dir, &dbs, opts, &mut report);
             }
