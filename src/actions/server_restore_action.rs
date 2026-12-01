@@ -722,9 +722,22 @@ impl<'a> ServerRestoreAction<'a> {
             return;
         }
         let dir_str = dir.to_string_lossy().to_string();
+        let compose_file = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
+            .iter()
+            .map(|f| dir.join(f))
+            .find(|p| p.exists());
+        let mut compose_args: Vec<String> = vec!["compose".to_string()];
+        if let Some(file) = &compose_file {
+            compose_args.push("-f".to_string());
+            compose_args.push(file.to_string_lossy().to_string());
+        }
+        compose_args.push("--project-directory".to_string());
+        compose_args.push(dir_str.clone());
+        compose_args.extend(["up".to_string(), "-d".to_string()]);
+        let compose_args_refs: Vec<&str> = compose_args.iter().map(|s| s.as_str()).collect();
         let res = self
             .executor
-            .execute("docker", &["compose", "--project-directory", &dir_str, "up", "-d"], &[])
+            .execute("docker", &compose_args_refs, &[])
             .and_then(|out| {
                 if out.success {
                     Ok(())
