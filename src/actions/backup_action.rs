@@ -269,7 +269,7 @@ impl<'a> BackupAction<'a> {
         // Cas particulier Restic
         if profile.profile_type == ProfileType::Restic {
             let restic = ResticProvider::new(self.executor);
-            restic.backup(profile)?;
+            restic.backup(profile, &config.settings.applications_root)?;
 
             HistoryAction::record(
                 base_dir,

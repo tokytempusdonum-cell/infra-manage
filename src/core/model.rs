@@ -217,6 +217,56 @@ pub enum ProfileType {
     Restic,
 }
 
+/// Configuration de découverte automatique de fichiers de configuration (profils Restic).
+///
+/// Permet d'inclure automatiquement les docker-compose, fichiers d'environnement,
+/// et autres fichiers de configuration d'application sans lister chaque chemin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigFilesConfig {
+    /// Active la découverte automatique.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Motifs de fichiers à inclure (glob simples, voir `ConfigFilesConfig::default_patterns`).
+    /// Si absent ou vide, les motifs par défaut sont utilisés.
+    pub patterns: Option<Vec<String>>,
+
+    /// Racines à parcourir pour la découverte.
+    /// Défaut : `settings.applications_root` (ex: `/opt`).
+    pub search_roots: Option<Vec<PathBuf>>,
+
+    /// Motifs d'exclusion appliqués aux fichiers découverts (en plus de `source.exclude`).
+    pub exclude: Option<Vec<String>>,
+}
+
+impl ConfigFilesConfig {
+    /// Motifs par défaut couvrant les fichiers de config d'application courants.
+    pub fn default_patterns() -> Vec<String> {
+        vec![
+            "**/docker-compose.yml".to_string(),
+            "**/docker-compose.yaml".to_string(),
+            "**/docker-compose.*.yml".to_string(),
+            "**/docker-compose.*.yaml".to_string(),
+            "**/compose.yml".to_string(),
+            "**/compose.yaml".to_string(),
+            "**/.env".to_string(),
+            "**/.env.*".to_string(),
+            "**/env".to_string(),
+            "**/*.config".to_string(),
+            "**/*.yml".to_string(),
+            "**/*.yaml".to_string(),
+        ]
+    }
+
+    /// Retourne les motifs effectifs (configurés ou défaut).
+    pub fn effective_patterns(&self) -> Vec<String> {
+        match &self.patterns {
+            Some(p) if !p.is_empty() => p.clone(),
+            _ => Self::default_patterns(),
+        }
+    }
+}
+
 /// Paramètres de la source de données.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SourceConfig {
@@ -270,6 +320,9 @@ pub struct SourceConfig {
 
     /// Tags associés au snapshot Restic.
     pub tags: Option<Vec<String>>,
+
+    /// Découverte automatique de fichiers de configuration (profils Restic uniquement).
+    pub config_files: Option<ConfigFilesConfig>,
 }
 
 /// Paramètres de destination de sauvegarde.
@@ -610,6 +663,42 @@ impl AppConfig {
                     return Err(DomainError::Config(format!(
                         "Profil '{}' : motif d'exclusion invalide '{}'",
                         profile.name, pattern
+                    )));
+                }
+            }
+        }
+
+        // Validation de la découverte automatique de fichiers de configuration
+        if let Some(cf) = &src.config_files {
+            if profile.profile_type != ProfileType::Restic {
+                return Err(DomainError::Config(format!(
+                    "Profil '{}' : 'source.config_files' n'est supporté que pour les profils de type 'restic'",
+                    profile.name
+                )));
+            }
+            for pattern in cf.effective_patterns() {
+                if glob::Pattern::new(&pattern).is_err() {
+                    return Err(DomainError::Config(format!(
+                        "Profil '{}' : motif config_files invalide '{}'",
+                        profile.name, pattern
+                    )));
+                }
+            }
+            if let Some(excludes) = &cf.exclude {
+                for pattern in excludes {
+                    if glob::Pattern::new(pattern).is_err() {
+                        return Err(DomainError::Config(format!(
+                            "Profil '{}' : motif d'exclusion config_files invalide '{}'",
+                            profile.name, pattern
+                        )));
+                    }
+                }
+            }
+            if let Some(roots) = &cf.search_roots {
+                if roots.is_empty() {
+                    return Err(DomainError::Config(format!(
+                        "Profil '{}' : 'source.config_files.search_roots' ne peut pas être vide",
+                        profile.name
                     )));
                 }
             }

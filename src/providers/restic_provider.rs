@@ -1,8 +1,10 @@
 //! Adaptateur pour les opérations de sauvegarde incrémentale et dédupliquée avec Restic.
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
+use walkdir::WalkDir;
 
 use crate::core::abstract_traits::CommandExecutor;
 use crate::core::exceptions::{DomainError, DomainResult};
@@ -95,7 +97,7 @@ impl<'a> ResticProvider<'a> {
     }
 
     /// Crée un nouveau snapshot de sauvegarde Restic.
-    pub fn backup(&self, profile: &BackupProfile) -> DomainResult<()> {
+    pub fn backup(&self, profile: &BackupProfile, applications_root: &Path) -> DomainResult<()> {
         self.ensure_initialized(profile)?;
 
         let envs_owned = self.build_envs(profile)?;
@@ -133,11 +135,10 @@ impl<'a> ResticProvider<'a> {
             }
         }
 
-        let mut existing_paths_count = 0;
+        let mut selected: BTreeSet<PathBuf> = BTreeSet::new();
         for path in paths {
             if path.exists() {
-                args.push(path.to_string_lossy().to_string());
-                existing_paths_count += 1;
+                selected.insert(path.clone());
             } else {
                 debug!(
                     "[LOG RESTIC] Chemin source inexistant ignoré : {:?}",
@@ -146,18 +147,35 @@ impl<'a> ResticProvider<'a> {
             }
         }
 
-        if existing_paths_count == 0 {
+        let discovered = self.discover_config_files(profile, applications_root)?;
+        if !discovered.is_empty() {
+            info!(
+                "[LOG RESTIC] {} fichier(s) de configuration découvert(s) pour '{}'",
+                discovered.len(),
+                profile.name
+            );
+            for path in discovered {
+                selected.insert(path);
+            }
+        }
+
+        if selected.is_empty() {
             return Err(DomainError::Config(format!(
-                "Profil Restic '{}' : aucun des chemins configurés n'existe",
+                "Profil Restic '{}' : aucun chemin à sauvegarder (paths inexistants et aucune découverte)",
                 profile.name
             )));
+        }
+
+        for path in &selected {
+            args.push(path.to_string_lossy().to_string());
         }
 
         let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
 
         info!(
-            "[LOG RESTIC] Lancement de restic backup pour le profil '{}'",
-            profile.name
+            "[LOG RESTIC] Lancement de restic backup pour le profil '{}' ({} chemin(s))",
+            profile.name,
+            selected.len()
         );
         let output = self.executor.execute("restic", &args_ref, &envs_ref)?;
 
@@ -174,6 +192,93 @@ impl<'a> ResticProvider<'a> {
             profile.name
         );
         Ok(())
+    }
+
+    /// Découvre les fichiers de configuration selon `source.config_files`.
+    fn discover_config_files(
+        &self,
+        profile: &BackupProfile,
+        applications_root: &Path,
+    ) -> DomainResult<Vec<PathBuf>> {
+        let Some(cfg) = &profile.source.config_files else {
+            return Ok(Vec::new());
+        };
+        if !cfg.enabled {
+            return Ok(Vec::new());
+        }
+
+        let patterns = cfg.effective_patterns();
+        let compiled: Vec<glob::Pattern> = patterns
+            .iter()
+            .map(|p| {
+                glob::Pattern::new(p).map_err(|e| {
+                    DomainError::Config(format!(
+                        "Profil '{}' : motif config_files invalide '{}' : {}",
+                        profile.name, p, e
+                    ))
+                })
+            })
+            .collect::<DomainResult<Vec<_>>>()?;
+
+        let excludes_raw: Vec<String> = cfg
+            .exclude
+            .iter()
+            .flatten()
+            .chain(profile.source.exclude.iter().flatten())
+            .cloned()
+            .collect();
+        let exclude_patterns: Vec<glob::Pattern> = excludes_raw
+            .iter()
+            .map(|p| {
+                glob::Pattern::new(p).map_err(|e| {
+                    DomainError::Config(format!(
+                        "Profil '{}' : motif d'exclusion config_files invalide '{}' : {}",
+                        profile.name, p, e
+                    ))
+                })
+            })
+            .collect::<DomainResult<Vec<_>>>()?;
+
+        let roots: Vec<PathBuf> = cfg
+            .search_roots
+            .clone()
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| vec![applications_root.to_path_buf()]);
+
+        let mut found: BTreeSet<PathBuf> = BTreeSet::new();
+        for root in roots {
+            if !root.exists() {
+                debug!(
+                    "[LOG RESTIC] Racine de découverte inexistante ignorée pour '{}' : {:?}",
+                    profile.name, root
+                );
+                continue;
+            }
+            for entry in WalkDir::new(&root).follow_links(false).into_iter() {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        warn!(
+                            "[LOG RESTIC] Entrée ignorée pendant la découverte ({}): {}",
+                            profile.name, e
+                        );
+                        continue;
+                    }
+                };
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let path = entry.path();
+                if is_excluded_by_patterns(path, &root, &exclude_patterns) {
+                    continue;
+                }
+                if matches_config_patterns(path, &root, &compiled) {
+                    found.insert(path.to_path_buf());
+                }
+            }
+        }
+
+        Ok(found.into_iter().collect())
     }
 
     /// Applique la politique de rotation des snapshots (forget et prune).
@@ -424,4 +529,86 @@ impl<'a> ResticProvider<'a> {
         dirs.dedup();
         Ok(dirs)
     }
+}
+
+
+fn matches_config_patterns(path: &Path, root: &Path, patterns: &[glob::Pattern]) -> bool {
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel_str = rel.to_string_lossy();
+    let full_str = path.to_string_lossy();
+
+    patterns.iter().any(|p| {
+        let pat = p.as_str();
+        // Match against file name, relative path, and full path for flexibility.
+        p.matches(file_name)
+            || p.matches(&rel_str)
+            || p.matches(&full_str)
+            || p.matches_path(rel)
+            || p.matches_path(path)
+            // Handle common "**/<name>" patterns against the filename directly.
+            || pat
+                .strip_prefix("**/")
+                .map(|tail| {
+                    if let Some(mid) = tail.strip_prefix("*.") {
+                        // **/*.ext
+                        file_name.ends_with(&format!(".{}", mid))
+                    } else if let Some(prefix) = tail.strip_suffix(".*") {
+                        // **/name.*
+                        file_name == prefix || file_name.starts_with(&format!("{}.", prefix))
+                    } else if tail.contains('*') {
+                        glob::Pattern::new(tail)
+                            .map(|sp| sp.matches(file_name))
+                            .unwrap_or(false)
+                    } else {
+                        file_name == tail
+                    }
+                })
+                .unwrap_or(false)
+    })
+}
+
+fn is_excluded_by_patterns(path: &Path, root: &Path, patterns: &[glob::Pattern]) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel_str = rel.to_string_lossy();
+    let full_str = path.to_string_lossy();
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    patterns.iter().any(|p| {
+        p.matches(&rel_str)
+            || p.matches(&full_str)
+            || p.matches(file_name)
+            || p.matches_path(rel)
+            || p.matches_path(path)
+            || glob_contains(p.as_str(), &rel_str, file_name)
+    })
+}
+
+fn glob_contains(pat: &str, rel_str: &str, file_name: &str) -> bool {
+    // Fallback simple pour les motifs **/... courants (ex: **/volumes/**, **/.git/**)
+    let parts: Vec<&str> = pat.split("**/").collect();
+    if parts.len() <= 1 {
+        return false;
+    }
+    // Vérifie que tous les segments non vides apparaissent dans l'ordre dans le chemin
+    let mut rest = rel_str.to_string();
+    for part in parts {
+        let part = part.trim_matches('/');
+        if part.is_empty() {
+            continue;
+        }
+        if part == "*" {
+            continue;
+        }
+        if let Some(pos) = rest.find(part) {
+            rest = rest[pos + part.len()..].to_string();
+        } else if file_name == part {
+            return true;
+        } else {
+            return false;
+        }
+    }
+    true
 }

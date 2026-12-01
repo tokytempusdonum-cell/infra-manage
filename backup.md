@@ -21,7 +21,18 @@ sudo install -m 0755 infra-manage-v*-x86_64-unknown-linux-gnu/infra-manage /usr/
 **2. Définir quoi sauvegarder (dans backup.yml)**
 
 - **Une base de données** : un profil par base. Les types possibles sont `postgres`, `mysql`, `mariadb` et `mongo`. Indique `container_name`, `username`, `database` et `password_env`.
-- **Les configurations** (`.env`, `docker-compose`, `/etc`...) : le profil `configs` de type `restic`, avec la liste des `paths`. Pour exclure les volumes, ajoute par exemple `exclude: ["/opt/*/volumes"]`.
+- **Les configurations** (`.env`, `docker-compose`, `/etc`...) : le profil `configs` de type `restic`, avec la liste des `paths`. Pour inclure automatiquement les fichiers de configuration des applications (docker-compose, `.env`/`env`, `*.config`, `*.yml`/`*.yaml`) sans les lister un par un, ajoute `source.config_files` :
+
+  ```yaml
+  config_files:
+    enabled: true
+    search_roots: [/opt]      # dossiers à parcourir (défaut: applications_root)
+    exclude:
+      - "**/volumes/**"
+      - "**/data/**"
+  ```
+
+  Les motifs par défaut couvrent docker-compose, `.env`/`env`, `*.config` et `*.yml`/`*.yaml`. Tu peux les remplacer avec `patterns: [...]`. Pour exclure les volumes, garde aussi `exclude` au niveau du profil restic.
 - **Les fichiers uploadés d'une application** : un profil de type `filesystem` avec `application: ghost` et `paths: [/opt/ghost/volumes/content]`. Le champ `application` le rattache à la base du même nom, pour restaurer les deux ensemble.
 
 **3. Lancer à la main**

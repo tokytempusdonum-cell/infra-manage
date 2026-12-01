@@ -115,3 +115,55 @@ fn test_filesystem_profile_without_paths_rejected() {
         _ => panic!("Type d'erreur inattendu : {:?}", err),
     }
 }
+
+#[test]
+fn test_restic_config_files_parsing_and_validation() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    config.profiles[2] = BackupProfile {
+        name: "configs".to_string(),
+        enabled: true,
+        profile_type: ProfileType::Restic,
+        schedule: None,
+        source: SourceConfig {
+            paths: Some(vec![env.temp_dir.path().join("etc")]),
+            restic_repository: Some("/backup-configuration".into()),
+            restic_password_file: Some("/root/.restic-password".into()),
+            config_files: Some(backup_cli::core::model::ConfigFilesConfig {
+                enabled: true,
+                patterns: None,
+                search_roots: Some(vec!["/opt".into()]),
+                exclude: Some(vec!["**/volumes/**".into()]),
+            }),
+            ..Default::default()
+        },
+        destination: Default::default(),
+        compression: None,
+        retention: None,
+        validation: None,
+        application: None,
+    };
+    env.write_config_yaml(&config);
+    let parsed = ValidateConfigAction::execute(&env.config_file).expect("config_files doit être accepté");
+    let cf = parsed.profiles[2].source.config_files.as_ref().unwrap();
+    assert!(cf.enabled);
+    assert!(cf.effective_patterns().iter().any(|p| p.contains("docker-compose")));
+}
+
+#[test]
+fn test_config_files_rejected_on_non_restic_profile() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    config.profiles[0].source.config_files = Some(backup_cli::core::model::ConfigFilesConfig {
+        enabled: true,
+        patterns: None,
+        search_roots: None,
+        exclude: None,
+    });
+    env.write_config_yaml(&config);
+    let err = ValidateConfigAction::execute(&env.config_file).unwrap_err();
+    match err {
+        DomainError::Config(msg) => assert!(msg.contains("config_files")),
+        _ => panic!("Type d'erreur inattendu : {:?}", err),
+    }
+}

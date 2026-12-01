@@ -151,8 +151,19 @@ profiles:
         - /root/backup-script
         - /root/.qnap-credentials
         - /var/spool/cron/crontabs
-        - /opt/authentik/traefik/
-        - /opt/authentik/.env
+      # Découverte automatique des fichiers de configuration d'application
+      # (docker-compose, .env/env, *.config, *.yml/*.yaml) sous /opt.
+      # Cela permet de restaurer une application avec une seule commande,
+      # sans recopier manuellement ses fichiers de config.
+      config_files:
+        enabled: true
+        search_roots:
+          - /opt
+        exclude:
+          - "**/volumes/**"
+          - "**/data/**"
+          - "**/.git/**"
+          - "**/node_modules/**"
       exclude:
         - "*.part"
     destination:
