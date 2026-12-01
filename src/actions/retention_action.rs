@@ -200,6 +200,12 @@ impl<'a> RetentionAction<'a> {
             return Vec::new();
         }
 
+        // Garde-fou : la sauvegarde la plus récente n'est jamais supprimée, même si elle est
+        // plus ancienne que `days` (ex: sauvegardes en échec depuis plusieurs semaines).
+        if let Some(latest) = backups.iter().max_by_key(|b| b.created_at) {
+            keep_ids.insert(latest.id.clone());
+        }
+
         backups
             .iter()
             .filter(|b| !keep_ids.contains(&b.id))

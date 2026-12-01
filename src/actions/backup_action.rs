@@ -205,6 +205,50 @@ impl<'a> BackupAction<'a> {
             return Ok(ProfileOutcome::default());
         }
 
+        let result = self.run_profile_steps(config, profile, base_dir, &backup_id, start_time);
+
+        // 10. Post-commandes : exécutées quelle que soit l'issue. Une pré-commande peut avoir
+        // arrêté un service que seule la post-commande redémarre.
+        self.run_post_commands(profile, result.is_ok());
+
+        result
+    }
+
+    /// Exécute les `post_commands` du profil (échecs journalisés, sans masquer le résultat).
+    fn run_post_commands(&self, profile: &BackupProfile, backup_ok: bool) {
+        let Some(post_cmds) = &profile.source.post_commands else { return };
+        if !backup_ok {
+            warn!(
+                "[LOG ACTION] Profil '{}' en échec : exécution des post-commandes quand même",
+                profile.name
+            );
+        }
+        for cmd_str in post_cmds {
+            info!("[LOG ACTION] Exécution de la post-commande : '{}'", cmd_str);
+            match self.executor.execute("sh", &["-c", cmd_str], &[]) {
+                Ok(out) if out.success => {}
+                Ok(out) => error!(
+                    "[LOG ACTION] Post-commande '{}' en échec (code {}) : {}",
+                    cmd_str,
+                    out.exit_code,
+                    out.stderr.trim()
+                ),
+                Err(e) => error!("[LOG ACTION] Post-commande '{}' non lancée : {}", cmd_str, e),
+            }
+        }
+    }
+
+    /// Étapes 1 à 9 de la sauvegarde d'un profil (hors simulation et post-commandes).
+    fn run_profile_steps(
+        &self,
+        config: &AppConfig,
+        profile: &BackupProfile,
+        base_dir: &std::path::Path,
+        backup_id: &str,
+        start_time: Instant,
+    ) -> DomainResult<ProfileOutcome> {
+        let backup_id = backup_id.to_string();
+
         // 1. Exécution des pré-commandes éventuelles
         if let Some(pre_cmds) = &profile.source.pre_commands {
             for cmd_str in pre_cmds {
@@ -302,8 +346,16 @@ impl<'a> BackupAction<'a> {
                         extra.extend(profile_extra.iter().cloned());
                     }
                 }
+                // On synchronise le dépôt restic lui-même, jamais le dossier des dumps.
+                let repo_dir = profile.restic_local_repo().ok_or_else(|| {
+                    DomainError::Config(format!(
+                        "Profil Restic '{}' : 'destination.remote' exige un dépôt local à synchroniser \
+                         ('destination.path' ou 'restic_repository' en chemin absolu)",
+                        profile.name
+                    ))
+                })?;
                 self.storage
-                    .upload_to_remote(base_dir, remote, is_sync, timeout, &extra)?;
+                    .upload_to_remote(&repo_dir, remote, is_sync, timeout, &extra)?;
             }
 
             return Ok(ProfileOutcome {
@@ -432,21 +484,27 @@ impl<'a> BackupAction<'a> {
             // filtres (`--exclude`...). On ne transmet donc que les arguments de base.
             let extra = storage_cfg.rclone_base_args();
 
+            // Sans copie distante, la sauvegarde est inutilisable si le serveur tombe :
+            // le profil est donc en échec (l'archive locale est conservée).
             if let Err(e) = self
                 .storage
                 .upload_to_remote(&final_path, &remote_file, false, timeout, &extra)
             {
-                warn!(
-                    "[LOG ACTION] Avertissement : échec de l'envoi distant rclone : {}",
+                let message = format!(
+                    "sauvegarde locale créée ({}) mais envoi vers '{}' en échec : {}",
+                    final_path.display(),
+                    remote_file,
                     e
                 );
-            }
-        }
-
-        // 10. Exécution des post-commandes éventuelles
-        if let Some(post_cmds) = &profile.source.post_commands {
-            for cmd_str in post_cmds {
-                let _ = self.executor.execute("sh", &["-c", cmd_str], &[]);
+                HistoryAction::record(
+                    base_dir,
+                    "upload",
+                    Some(&profile.name),
+                    Some(&backup_id),
+                    "FAILURE",
+                    &message,
+                )?;
+                return Err(DomainError::Storage(message));
             }
         }
 

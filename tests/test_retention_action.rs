@@ -89,6 +89,16 @@ fn test_retention_dry_run_preserves_all_files() {
         duration_seconds: 1.0,
     };
     storage.save_metadata(&env.backup_dir, &old_meta).unwrap();
+    // Sauvegarde plus récente (mais expirée elle aussi) : la plus récente est toujours gardée.
+    let newer_file = env.backup_dir.join("dryrun_newer_backup.dump");
+    fs::write(&newer_file, "dump plus récent").unwrap();
+    let newer_meta = BackupMetadata {
+        id: "dryrun_newer_backup".to_string(),
+        created_at: Utc::now() - Duration::days(20),
+        file_path: newer_file.clone(),
+        ..old_meta.clone()
+    };
+    storage.save_metadata(&env.backup_dir, &newer_meta).unwrap();
 
     let action = RetentionAction::new(&storage, None);
     let deleted_count = action
@@ -132,4 +142,38 @@ fn test_retention_gfs_daily_weekly_monthly() {
     // Au moins les sauvegardes les plus anciennes au-delà des quotas GFS doivent être marquées expirées
     assert!(!expired.is_empty());
     assert!(expired.iter().any(|b| b.id == "b_9"));
+}
+
+#[test]
+fn test_retention_never_deletes_the_latest_backup() {
+    let env = TestEnvironment::new();
+    let config = env.build_sample_config();
+    let storage = env.storage();
+
+    // Sauvegardes en échec depuis longtemps : toutes les archives dépassent `days`.
+    let mut files = Vec::new();
+    for (i, age) in [40, 30, 20].iter().enumerate() {
+        let file = env.backup_dir.join(format!("stale{}_authentik_backup.dump", i));
+        fs::write(&file, "dump").unwrap();
+        storage.save_metadata(&env.backup_dir, &BackupMetadata {
+            id: format!("stale{}_authentik_backup", i),
+            profile_name: "authentik".to_string(),
+            profile_type: ProfileType::Postgres,
+            created_at: Utc::now() - Duration::days(*age),
+            file_path: file.clone(),
+            file_size: 4,
+            checksum_sha256: "h".to_string(),
+            compression: CompressionAlgorithm::None,
+            status: BackupStatus::Success,
+            duration_seconds: 1.0,
+        }).unwrap();
+        files.push(file);
+    }
+
+    let deleted = RetentionAction::new(&storage, None)
+        .execute(&config, Some("authentik"), false)
+        .unwrap();
+    assert_eq!(deleted, 2);
+    assert!(!files[0].exists() && !files[1].exists());
+    assert!(files[2].exists(), "la sauvegarde la plus récente doit être conservée");
 }
