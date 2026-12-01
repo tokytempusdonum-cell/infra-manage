@@ -63,7 +63,7 @@ profiles:
 | `--dry-run` | simulation |
 | `--force` | autorise l'écrasement d'une application déjà présente sur cette machine |
 | `--include-system` | avec `all` : restaure aussi `/etc`, crontab… (exige `--force`) |
-| `--keep-downloads` / `--work-dir` | conserve / choisit le dossier de téléchargement |
+| `--keep-downloads` / `--work-dir` | conserve les téléchargements / choisit le dossier parent (les fichiers vont dans `<dossier>/.restore-<serveur>`, seul supprimé à la fin) |
 
 ## Ce qui est restauré, dans l'ordre
 

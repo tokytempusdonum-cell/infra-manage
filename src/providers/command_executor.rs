@@ -102,17 +102,27 @@ impl CommandExecutor for SystemCommandExecutor {
             exit_code: None,
         })?;
 
+        // stderr est lu en parallèle : s'il n'était lu qu'après la fin du processus, un outil
+        // bavard (> 64 Ko sur stderr) resterait bloqué sur un tube plein, jusqu'au timeout.
+        let stderr_reader = child.stderr.take().map(|mut err_stream| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err_stream.read_to_end(&mut buf);
+                String::from_utf8_lossy(&buf).to_string()
+            })
+        });
+
         let status = child.wait().map_err(|e| DomainError::Execution {
             command: command.to_string(),
             message: format!("Échec de l'attente du processus : {}", e),
             exit_code: None,
         })?;
 
+        let stderr_content = stderr_reader
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
         if !status.success() {
-            let mut stderr_content = String::new();
-            if let Some(mut err_stream) = child.stderr.take() {
-                let _ = err_stream.read_to_string(&mut stderr_content);
-            }
             return Err(DomainError::Execution {
                 command: command.to_string(),
                 message: format!(

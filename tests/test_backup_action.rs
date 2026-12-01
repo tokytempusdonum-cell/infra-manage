@@ -308,3 +308,118 @@ fn test_restic_backup_discovers_config_files() {
     assert!(!args.iter().any(|a| a.ends_with("data.bin")), "data.bin ne doit pas être sauvegardé: {:?}", args);
     assert!(!args.iter().any(|a| a.ends_with("ignored.yml")), "ignored.yml exclu ne doit pas être sauvegardé: {:?}", args);
 }
+
+fn remote_storage() -> RemoteStorageConfig {
+    RemoteStorageConfig {
+        rclone_config: None,
+        remote: "s3backup:backups/s001/backup".into(),
+        config_remote: None,
+        upload_max_duration: "6h".into(),
+        config_max_duration: "12h".into(),
+        extra_args: None,
+        server_name: None,
+    }
+}
+
+#[test]
+fn test_remote_upload_failure_marks_profile_failed_and_keeps_local_file() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    config.settings.storage = Some(remote_storage());
+    env.executor.set_command_response("timeout", backup_cli::core::abstract_traits::ExecutionOutput {
+        stdout: String::new(),
+        stderr: "Failed to copy: AccessDenied".into(),
+        exit_code: 1,
+        success: false,
+    });
+    let storage = env.storage();
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
+
+    let err = action.execute(&config, Some("authentik"), false).expect_err("le profil doit échouer");
+    assert!(err.to_string().contains("1 échec"), "{}", err);
+
+    let notifs = env.notifier.get_messages();
+    assert!(notifs[0].contains("Échecs : 1"), "{}", notifs[0]);
+    assert!(notifs[0].contains("envoi vers"), "{}", notifs[0]);
+
+    // L'archive locale reste disponible.
+    let backups = storage.list_backups(&env.backup_dir, Some("authentik")).unwrap();
+    assert_eq!(backups.len(), 1);
+    assert!(backups[0].file_path.exists());
+}
+
+#[test]
+fn test_post_commands_run_even_when_backup_fails() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    let p = config.profiles.iter_mut().find(|p| p.name == "authentik").unwrap();
+    p.source.pre_commands = Some(vec!["systemctl stop app".into()]);
+    p.source.post_commands = Some(vec!["systemctl start app".into()]);
+    let container = p.source.container_name.clone().expect("conteneur dans le profil exemple");
+    env.executor.set_container_running(&container, false); // le dump échoue
+
+    let storage = env.storage();
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
+    assert!(action.execute(&config, Some("authentik"), false).is_err());
+
+    let sh: Vec<String> = env.executor.get_calls().into_iter()
+        .filter(|c| c.command == "sh").map(|c| c.args[1].clone()).collect();
+    assert_eq!(sh, vec!["systemctl stop app".to_string(), "systemctl start app".to_string()]);
+}
+
+fn restic_profile(repo: &str, path: Option<std::path::PathBuf>, src_path: std::path::PathBuf, pwd: std::path::PathBuf) -> BackupProfile {
+    BackupProfile {
+        name: "configs".to_string(),
+        enabled: true,
+        profile_type: ProfileType::Restic,
+        schedule: None,
+        source: SourceConfig {
+            paths: Some(vec![src_path]),
+            restic_repository: Some(repo.to_string()),
+            restic_password_file: Some(pwd),
+            ..Default::default()
+        },
+        destination: DestinationConfig {
+            path,
+            remote: Some("s3backup:backups/s001/backup-configuration".into()),
+            ..Default::default()
+        },
+        compression: None,
+        retention: None,
+        validation: None,
+        application: None,
+    }
+}
+
+#[test]
+fn test_restic_sync_sends_the_repository_not_the_dumps_directory() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    let src = env.temp_dir.path().join("etc-config");
+    std::fs::create_dir_all(&src).unwrap();
+    let repo = env.temp_dir.path().join("backup-configuration");
+    config.profiles = vec![restic_profile(&repo.to_string_lossy(), None, src, env.temp_dir.path().join("pwd"))];
+    config.validate().expect("restic_repository absolu : config valide");
+
+    let storage = env.storage();
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
+    action.execute(&config, Some("configs"), false).expect("sauvegarde restic");
+
+    let sync = env.executor.get_calls().into_iter()
+        .find(|c| c.command == "timeout" && c.args.iter().any(|a| a == "sync"))
+        .expect("rclone sync attendu");
+    let i = sync.args.iter().position(|a| a == "sync").unwrap();
+    assert_eq!(sync.args[i + 1], repo.to_string_lossy());
+    assert_ne!(sync.args[i + 1], env.backup_dir.to_string_lossy());
+}
+
+#[test]
+fn test_restic_remote_without_local_repository_is_rejected() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+    let src = env.temp_dir.path().join("etc-config");
+    std::fs::create_dir_all(&src).unwrap();
+    config.profiles = vec![restic_profile("s3:https://s3.example/bucket", None, src, env.temp_dir.path().join("pwd"))];
+    let err = config.validate().expect_err("dépôt distant + remote sans destination.path");
+    assert!(err.to_string().contains("dépôt local"), "{}", err);
+}

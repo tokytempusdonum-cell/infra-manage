@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::core::abstract_traits::{CommandExecutor, StorageEngine};
 use crate::core::exceptions::{DomainError, DomainResult};
@@ -34,8 +34,108 @@ impl<'a> DiskStorageEngine<'a> {
 
         let file = File::open(&manifest_path)?;
         let reader = BufReader::new(file);
-        let list: Vec<BackupMetadata> = serde_json::from_reader(reader).unwrap_or_default();
-        Ok(list)
+        match serde_json::from_reader::<_, Vec<BackupMetadata>>(reader) {
+            Ok(list) => Ok(list),
+            Err(e) => {
+                // Un index illisible ne doit jamais être remplacé par une liste vide : la sauvegarde
+                // suivante réécrirait l'index avec une seule entrée et les autres archives
+                // échapperaient à la rétention. On conserve une copie et on reconstruit l'index.
+                let corrupt = base_dir.join(format!("{}.corrupt", MANIFEST_FILENAME));
+                let _ = fs::copy(&manifest_path, &corrupt);
+                warn!(
+                    "[LOG STORAGE] Index {:?} illisible ({}) : copie dans {:?}, reconstruction depuis le dossier",
+                    manifest_path, e, corrupt
+                );
+                Ok(self.scan_directory(base_dir))
+            }
+        }
+    }
+
+    /// Reconstruit la liste des sauvegardes en analysant les fichiers du dossier.
+    fn scan_directory(&self, base_dir: &Path) -> Vec<BackupMetadata> {
+        let mut list = Vec::new();
+        let Ok(entries) = fs::read_dir(base_dir) else { return list };
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let file_name = path
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            if file_name.ends_with(".part")
+                || file_name.ends_with(".sha256")
+                || file_name.starts_with(MANIFEST_FILENAME)
+                || file_name == INDEX_LOCK_FILENAME
+                || file_name.ends_with(".json")
+                || file_name.ends_with(".log")
+                || file_name.starts_with('.')
+                || !path.is_file()
+            {
+                continue;
+            }
+
+            let id = file_name
+                .split('.')
+                .next()
+                .unwrap_or(&file_name)
+                .to_string();
+            // `<AAAA-MM-JJ_HH-MM-SS>_<profil>_backup` -> `<profil>`
+            let profile_name = id
+                .get(20..)
+                .and_then(|rest| rest.strip_suffix("_backup"))
+                .filter(|p| !p.is_empty())
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| id.clone());
+
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let created_at: DateTime<Utc> = entry
+                .metadata()
+                .and_then(|m| m.created().or_else(|_| m.modified()))
+                .map(DateTime::from)
+                .unwrap_or_else(|_| Utc::now());
+
+            // Lecture du .sha256 compagnon si disponible
+            let sha_companion = PathBuf::from(format!("{}.sha256", path.display()));
+            let hash = if sha_companion.exists() {
+                fs::read_to_string(&sha_companion)
+                    .ok()
+                    .and_then(|c| c.split_whitespace().next().map(|s| s.to_string()))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+
+            let guessed_type = if file_name.ends_with(".dump") {
+                ProfileType::Postgres
+            } else if file_name.ends_with(".archive.gz") || file_name.ends_with(".archive") {
+                ProfileType::Mongo
+            } else if file_name.contains(".sql") {
+                ProfileType::Mysql
+            } else {
+                ProfileType::Filesystem
+            };
+            let compression = if file_name.ends_with(".gz") {
+                CompressionAlgorithm::Gzip
+            } else if file_name.ends_with(".zst") {
+                CompressionAlgorithm::Zstd
+            } else {
+                CompressionAlgorithm::None
+            };
+
+            list.push(BackupMetadata {
+                id,
+                profile_name,
+                profile_type: guessed_type,
+                created_at,
+                file_path: path,
+                file_size: size,
+                checksum_sha256: hash,
+                compression,
+                status: BackupStatus::Success,
+                duration_seconds: 0.0,
+            });
+        }
+        list
     }
 
     /// Écrit l'index de métadonnées sur le disque de façon atomique.
@@ -104,73 +204,7 @@ impl<'a> StorageEngine for DiskStorageEngine<'a> {
         // Si l'index est vide ou inexistant, on reconstruit dynamiquement depuis le dossier
         if list.is_empty() {
             debug!("[LOG STORAGE] Index manifest vide, analyse directe du dossier");
-            if let Ok(entries) = fs::read_dir(base_dir) {
-                for entry in entries.filter_map(|e| e.ok()) {
-                    let path = entry.path();
-                    let file_name = path
-                        .file_name()
-                        .map(|f| f.to_string_lossy().to_string())
-                        .unwrap_or_default();
-
-                    if file_name.ends_with(".part")
-                        || file_name.ends_with(".sha256")
-                        || file_name == MANIFEST_FILENAME
-                        || file_name == INDEX_LOCK_FILENAME
-                    {
-                        continue;
-                    }
-
-                    if path.is_file() {
-                        let id = file_name
-                            .split('.')
-                            .next()
-                            .unwrap_or(&file_name)
-                            .to_string();
-
-                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                        let created_at: DateTime<Utc> = entry
-                            .metadata()
-                            .and_then(|m| m.created().or_else(|_| m.modified()))
-                            .map(DateTime::from)
-                            .unwrap_or_else(|_| Utc::now());
-
-                        // Lecture du .sha256 compagnon si disponible
-                        let sha_companion = PathBuf::from(format!("{}.sha256", path.display()));
-                        let hash = if sha_companion.exists() {
-                            fs::read_to_string(&sha_companion)
-                                .ok()
-                                .and_then(|c| c.split_whitespace().next().map(|s| s.to_string()))
-                                .unwrap_or_default()
-                        } else {
-                            String::new()
-                        };
-
-                        let guessed_type = if file_name.ends_with(".dump") {
-                            ProfileType::Postgres
-                        } else if file_name.ends_with(".archive.gz") || file_name.ends_with(".archive") {
-                            ProfileType::Mongo
-                        } else if file_name.contains(".sql") {
-                            ProfileType::Mysql
-                        } else {
-                            ProfileType::Filesystem
-                        };
-
-                        let item = BackupMetadata {
-                            id: id.clone(),
-                            profile_name: id,
-                            profile_type: guessed_type,
-                            created_at,
-                            file_path: path,
-                            file_size: size,
-                            checksum_sha256: hash,
-                            compression: CompressionAlgorithm::None,
-                            status: BackupStatus::Success,
-                            duration_seconds: 0.0,
-                        };
-                        list.push(item);
-                    }
-                }
-            }
+            list = self.scan_directory(base_dir);
         }
 
         if let Some(prof) = profile {

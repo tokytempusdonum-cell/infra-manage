@@ -638,6 +638,13 @@ impl AppConfig {
                         profile.name
                     )));
                 }
+                if profile.destination.remote.is_some() && profile.restic_local_repo().is_none() {
+                    return Err(DomainError::Config(format!(
+                        "Profil Restic '{}' : 'destination.remote' exige un dépôt local à synchroniser \
+                         ('destination.path' ou 'restic_repository' en chemin absolu)",
+                        profile.name
+                    )));
+                }
                 if src.restic_password_file.is_none() && src.restic_password_env.is_none() {
                     return Err(DomainError::Config(format!(
                         "Profil Restic '{}' : spécifier 'restic_password_file' ou 'restic_password_env'",
@@ -754,6 +761,19 @@ impl BackupProfile {
                 other => other,
             },
         }
+    }
+
+    /// Dossier local du dépôt restic, celui qui est synchronisé vers `destination.remote` :
+    /// `destination.path`, sinon `restic_repository` s'il s'agit d'un chemin local absolu
+    /// (un dépôt `s3:`, `sftp:`, `rest:`... n'a pas de copie locale à envoyer).
+    pub fn restic_local_repo(&self) -> Option<PathBuf> {
+        self.destination.path.clone().or_else(|| {
+            self.source
+                .restic_repository
+                .as_deref()
+                .filter(|r| r.starts_with('/'))
+                .map(PathBuf::from)
+        })
     }
 
     /// Indique si l'archive MongoDB est compressée en gzip (`mongodump --gzip`).

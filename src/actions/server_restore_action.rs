@@ -34,6 +34,10 @@ const TIMESTAMP_FORMAT: &str = "%Y-%m-%d_%H-%M-%S";
 const TIMESTAMP_LEN: usize = 19;
 /// Attente maximale du démarrage d'un conteneur après `--start`.
 const CONTAINER_WAIT_SECS: u64 = 90;
+/// Attente maximale par défaut pour qu'une base accepte les connexions avant restauration.
+const DB_READY_WAIT_SECS: u64 = 180;
+/// Intervalle par défaut entre deux sondes de disponibilité de la base.
+const DB_READY_POLL_SECS: u64 = 2;
 
 /// Options de la restauration depuis un serveur.
 #[derive(Debug, Clone)]
@@ -52,7 +56,8 @@ pub struct ServerRestoreOptions {
     pub start: bool,
     /// Avec `all` : restaure aussi les fichiers système du snapshot (/etc, crontab...).
     pub include_system: bool,
-    /// Dossier de téléchargement temporaire (défaut : `<backup_directory>/.restore-<serveur>`).
+    /// Dossier parent des téléchargements (défaut : `<backup_directory>`) ; les fichiers sont
+    /// placés dans son sous-dossier `.restore-<serveur>`, seul supprimé en fin de restauration.
     pub work_dir: Option<PathBuf>,
     /// Conserve les fichiers téléchargés après la restauration.
     pub keep_downloads: bool,
@@ -269,12 +274,26 @@ struct ConfigSource {
 pub struct ServerRestoreAction<'a> {
     executor: &'a dyn CommandExecutor,
     storage: &'a dyn StorageEngine,
+    db_ready_timeout: Duration,
+    db_ready_poll: Duration,
 }
 
 impl<'a> ServerRestoreAction<'a> {
     /// Initialise l'action avec l'exécuteur et le moteur de stockage injectés.
     pub fn new(executor: &'a dyn CommandExecutor, storage: &'a dyn StorageEngine) -> Self {
-        Self { executor, storage }
+        Self {
+            executor,
+            storage,
+            db_ready_timeout: Duration::from_secs(DB_READY_WAIT_SECS),
+            db_ready_poll: Duration::from_secs(DB_READY_POLL_SECS),
+        }
+    }
+
+    /// Ajuste l'attente de disponibilité des bases (délai maximal, intervalle entre sondes).
+    pub fn with_db_ready_wait(mut self, timeout: Duration, poll: Duration) -> Self {
+        self.db_ready_timeout = timeout;
+        self.db_ready_poll = poll;
+        self
     }
 
     fn storage_cfg<'c>(&self, config: &'c AppConfig) -> DomainResult<&'c RemoteStorageConfig> {
@@ -397,10 +416,13 @@ impl<'a> ServerRestoreAction<'a> {
             steps: Vec::new(),
         };
 
+        // Toujours un sous-dossier dédié : il est supprimé en fin de restauration, il ne doit donc
+        // jamais être le dossier fourni par `--work-dir` lui-même (ex: /tmp, /root).
         let work_dir = opts
             .work_dir
             .clone()
-            .unwrap_or_else(|| config.settings.backup_directory.join(format!(".restore-{}", opts.server)));
+            .unwrap_or_else(|| config.settings.backup_directory.clone())
+            .join(format!(".restore-{}", opts.server));
 
         // Helper: résolution insensible à la casse vers le nom canonique (connu ou découvert)
         let canonical = |name: &str, known: &std::collections::BTreeMap<String, Vec<&BackupProfile>>, discovered: &[String]| -> String {
@@ -557,6 +579,11 @@ impl<'a> ServerRestoreAction<'a> {
                 .find(|(k, _)| k.eq_ignore_ascii_case(app))
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default();
+
+            if profiles.is_empty() {
+                report.push(app, "bases / fichiers uploadés", StepStatus::Skipped,
+                    format!("aucun profil pour '{}' dans la configuration utilisée : seule la configuration (compose, .env) est restaurée", app));
+            }
 
             for p in profiles.iter().filter(|p| p.profile_type == ProfileType::Filesystem) {
                 self.restore_uploads(config, p, app, opts, &work_dir, cfg, &extra, &mut remote_cache, &mut report);
@@ -761,6 +788,7 @@ impl<'a> ServerRestoreAction<'a> {
                         apps_root.join(app).display()
                     )));
                 }
+                self.wait_for_database_ready(profile, container)?;
             }
 
             // Téléchargement d'un fichier unique (`copyto`) : pas de filtres rclone.
@@ -790,6 +818,78 @@ impl<'a> ServerRestoreAction<'a> {
         }
     }
 
+    /// Commande (exécutée dans le conteneur) qui réussit quand la base accepte les connexions.
+    ///
+    /// La sonde passe par TCP (127.0.0.1) : pendant leur initialisation, les images officielles
+    /// postgres / mysql / mariadb lancent un serveur temporaire joignable uniquement par socket,
+    /// puis l'arrêtent. Restaurer dans ce serveur temporaire échouerait en cours de route.
+    /// `mysqladmin ping` renvoie 0 même en cas d'accès refusé : aucun mot de passe n'est requis.
+    fn readiness_probe(profile: &BackupProfile) -> Option<String> {
+        let src = &profile.source;
+        match profile.profile_type {
+            ProfileType::Postgres => {
+                let user = src.username.as_deref().unwrap_or("postgres");
+                Some(format!("pg_isready -q -h 127.0.0.1 -U {}", shell_quote(user)))
+            }
+            ProfileType::Mysql | ProfileType::Mariadb => Some(
+                "if command -v mariadb-admin >/dev/null 2>&1; then A=mariadb-admin; else A=mysqladmin; fi; \
+                 \"$A\" ping -h 127.0.0.1 --protocol=TCP --silent --connect-timeout=2"
+                    .to_string(),
+            ),
+            ProfileType::Mongo => Some(
+                "if command -v mongosh >/dev/null 2>&1; then M=mongosh; else M=mongo; fi; \
+                 \"$M\" --quiet --eval 'db.adminCommand({ping: 1}).ok' >/dev/null"
+                    .to_string(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Attend que la base du conteneur accepte les connexions (TCP) avant de restaurer.
+    ///
+    /// Si l'outil de sonde est absent de l'image (code 126/127), l'attente est abandonnée avec
+    /// un avertissement et la restauration est tentée quand même.
+    fn wait_for_database_ready(&self, profile: &BackupProfile, container: &str) -> DomainResult<()> {
+        let Some(probe) = Self::readiness_probe(profile) else { return Ok(()) };
+        let args = ["exec", container, "sh", "-c", probe.as_str()];
+        let start = std::time::Instant::now();
+        let mut announced = false;
+        loop {
+            let out = self.executor.execute("docker", &args, &[])?;
+            if out.success {
+                if announced {
+                    info!("[LOG RESTORE] Base du conteneur '{}' prête après {} s", container, start.elapsed().as_secs());
+                }
+                return Ok(());
+            }
+            if out.exit_code == 126 || out.exit_code == 127 {
+                warn!(
+                    "[LOG RESTORE] Sonde de disponibilité indisponible dans '{}' ({}) : restauration tentée sans attente",
+                    container,
+                    out.stderr.trim()
+                );
+                return Ok(());
+            }
+            if start.elapsed() >= self.db_ready_timeout {
+                return Err(DomainError::Execution {
+                    command: "attente de la base".to_string(),
+                    message: format!(
+                        "la base du conteneur '{}' n'accepte pas les connexions après {} s (docker logs {})",
+                        container,
+                        self.db_ready_timeout.as_secs(),
+                        container
+                    ),
+                    exit_code: Some(out.exit_code),
+                });
+            }
+            if !announced {
+                info!("[LOG RESTORE] Attente de la base du conteneur '{}' (initialisation en cours ?)", container);
+                announced = true;
+            }
+            thread::sleep(self.db_ready_poll);
+        }
+    }
+
     /// Vérification best-effort après restauration DB : liste les tables/collections.
     fn verify_database_restore(&self, profile: &BackupProfile) -> Option<String> {
         let src = &profile.source;
@@ -816,16 +916,21 @@ impl<'a> ServerRestoreAction<'a> {
             ),
             ProfileType::Mysql | ProfileType::Mariadb => {
                 let client = if profile.profile_type == ProfileType::Mariadb { "mariadb" } else { "mysql" };
+                // Mot de passe transmis par MYSQL_PWD (jamais en argument : visible dans `ps`).
+                let envs: Vec<(String, String)> = self
+                    .db_password_plain(profile)
+                    .map(|p| vec![("MYSQL_PWD".to_string(), p)])
+                    .unwrap_or_default();
                 (
                     "docker",
                     vec![
                         "exec".into(), "-i".into(),
+                        "-e".into(), "MYSQL_PWD".into(),
                         container.into(),
                         client.into(), "-u".into(), user.into(),
-                        format!("-p{}", self.db_password_plain(profile).unwrap_or_default()),
                         db.into(), "-e".into(), "SHOW TABLES;".into(),
                     ],
-                    vec![],
+                    envs,
                 )
             }
             ProfileType::Mongo => (
@@ -1014,6 +1119,11 @@ impl<'a> ServerRestoreAction<'a> {
             candidates.join(", ")
         )))
     }
+}
+
+/// Protège une valeur pour l'insérer dans une commande `sh -c`.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Raccourcit un identifiant de snapshot pour l'affichage.

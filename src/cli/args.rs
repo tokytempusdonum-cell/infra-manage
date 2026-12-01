@@ -156,7 +156,8 @@ pub struct RestoreCommandGroup {
     #[arg(long, default_value_t = false)]
     pub include_system: bool,
 
-    /// Dossier de téléchargement temporaire (défaut : <backup_directory>/.restore-<serveur>).
+    /// Dossier parent des téléchargements (défaut : <backup_directory>) ; les fichiers vont dans
+    /// son sous-dossier .restore-<serveur>, seul supprimé en fin de restauration.
     #[arg(long)]
     pub work_dir: Option<PathBuf>,
 

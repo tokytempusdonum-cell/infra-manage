@@ -65,7 +65,10 @@ impl<'a> CommandDispatcher<'a> {
         bootstrap_path: &Path,
     ) -> DomainResult<AppConfig> {
         let local_server = bootstrap.current_server_name();
-        if local_server.as_deref() == Some(server) {
+        // La config locale n'est utilisable telle quelle que si elle cible ce serveur ET décrit
+        // ses applications. Une config bootstrap (accès S3 + profil restic seulement) pointe
+        // souvent vers le serveur cible : l'utiliser directement ne restaurerait aucune base.
+        if local_server.as_deref() == Some(server) && !bootstrap.applications().is_empty() {
             return Ok(bootstrap.clone());
         }
 
@@ -79,6 +82,10 @@ impl<'a> CommandDispatcher<'a> {
             .backup_directory
             .join(format!(".bootstrap-{}", server));
         std::fs::create_dir_all(&work_dir)?;
+
+        // Le dossier contient le .env.backup en clair : il est supprimé dès la config chargée,
+        // quelle que soit l'issue (succès, échec du téléchargement, config invalide).
+        let _cleanup = RemoveDirOnDrop(work_dir.clone());
 
         let action = ServerRestoreAction::new(self.executor, self.storage);
         let fetch = action.fetch_remote_config_files(bootstrap, server, &work_dir);
@@ -357,14 +364,15 @@ impl<'a> CommandDispatcher<'a> {
                         .backup_directory
                         .join(format!(".bootstrap-{}", server));
                     std::fs::create_dir_all(&work_dir)?;
+                    let _cleanup = RemoveDirOnDrop(work_dir.clone());
                     let action = ServerRestoreAction::new(self.executor, self.storage);
                     let (backup_yml, env_backup) =
                         action.fetch_remote_config_files(&bootstrap, &server, &work_dir)?;
-                    println!("# backup.yml récupéré depuis le serveur '{}' ({})\n", server, backup_yml.display());
+                    println!("# backup.yml récupéré depuis le serveur '{}'\n", server);
                     let content = std::fs::read_to_string(&backup_yml)?;
                     println!("{}", content);
                     match env_backup {
-                        Some(p) => println!("# .env.backup récupéré: {} (contenu non affiché, contient des secrets)", p.display()),
+                        Some(_) => println!("# .env.backup récupéré (contenu non affiché, contient des secrets ; fichier temporaire supprimé)"),
                         None => println!("# .env.backup: non trouvé dans le backup de configuration"),
                     }
                     Ok(())
@@ -508,6 +516,19 @@ impl<'a> CommandDispatcher<'a> {
                     Ok(())
                 }
             },
+        }
+    }
+}
+
+/// Supprime un dossier temporaire (et son contenu) à la sortie de portée.
+struct RemoveDirOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveDirOnDrop {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warn!("[LOG RESTORE] Dossier temporaire {:?} non supprimé : {}", self.0, e);
+            }
         }
     }
 }

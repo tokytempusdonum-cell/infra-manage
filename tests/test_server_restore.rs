@@ -28,6 +28,8 @@ struct FakeExecutor {
     calls: Arc<Mutex<Vec<Call>>>,
     stdin_seen: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>>,
     container_running: Arc<Mutex<bool>>,
+    /// Codes de sortie successifs de la sonde de disponibilité (vide : base prête).
+    probe_codes: Arc<Mutex<Vec<i32>>>,
 }
 
 impl FakeExecutor {
@@ -37,6 +39,7 @@ impl FakeExecutor {
             calls: Default::default(),
             stdin_seen: Default::default(),
             container_running: Arc::new(Mutex::new(true)),
+            probe_codes: Default::default(),
         }
     }
     fn local(&self, remote: &str) -> PathBuf {
@@ -104,6 +107,11 @@ impl CommandExecutor for FakeExecutor {
             }
             "restic" if args[0] == "find" => ok("[]"),
             "restic" if args[0] == "restore" => ok(""),
+            "docker" if args[0] == "exec" && args.get(2).map(|a| a == "sh").unwrap_or(false) => {
+                let mut codes = self.probe_codes.lock().unwrap();
+                let code = if codes.is_empty() { 0 } else if codes.len() == 1 { codes[0] } else { codes.remove(0) };
+                Ok(ExecutionOutput { stdout: String::new(), stderr: "not ready".into(), exit_code: code, success: code == 0 })
+            }
             _ => ok(""),
         }
     }
@@ -204,6 +212,18 @@ fn opts(app: &str) -> ServerRestoreOptions {
 fn run(fx: &Fixture, o: &ServerRestoreOptions) -> ServerRestoreReport {
     let storage = DiskStorageEngine::new(&fx.exec);
     ServerRestoreAction::new(&fx.exec, &storage).execute(&fx.config, o).expect("restauration")
+}
+
+fn run_fast(fx: &Fixture, o: &ServerRestoreOptions) -> ServerRestoreReport {
+    let storage = DiskStorageEngine::new(&fx.exec);
+    ServerRestoreAction::new(&fx.exec, &storage)
+        .with_db_ready_wait(std::time::Duration::from_millis(50), std::time::Duration::from_millis(1))
+        .execute(&fx.config, o)
+        .expect("restauration")
+}
+
+fn probes(fx: &Fixture) -> Vec<Call> {
+    fx.exec.find("docker", "exec").into_iter().filter(|c| c.args.get(2).map(|a| a == "sh").unwrap_or(false)).collect()
 }
 
 fn step<'a>(r: &'a ServerRestoreReport, app: &str, label_part: &str) -> &'a StepReport {
@@ -389,6 +409,10 @@ fn test_config_only_application_found_in_snapshot_is_restored() {
     assert_eq!(report.failed(), 0, "{}", report.render());
     let a = &fx.exec.find("restic", "restore")[0].args;
     assert!(a.contains(&fx.apps_root.join("extra").display().to_string()));
+    // L'absence de profil base / fichiers est signalée explicitement dans le bilan.
+    let s = step(&report, "extra", "bases / fichiers uploadés");
+    assert_eq!(s.status, StepStatus::Skipped);
+    assert!(s.detail.contains("aucun profil"), "{}", s.detail);
 }
 
 #[test]
@@ -503,4 +527,78 @@ fn test_rclone_config_path_is_passed_to_every_rclone_call() {
         assert!(c.args.windows(2).any(|w| w[0] == "--config" && w[1] == "/root/.config/rclone/rclone.conf"),
             "--config manquant dans : {:?}", c);
     }
+}
+
+#[test]
+fn test_restore_waits_for_database_to_accept_tcp_connections() {
+    let fx = fixture();
+    // Base en cours d'initialisation : deux sondes en échec, puis prête.
+    *fx.exec.probe_codes.lock().unwrap() = vec![2, 1, 0];
+    let report = run_fast(&fx, &opts("authentik"));
+    assert_eq!(report.failed(), 0, "{}", report.render());
+    let p = probes(&fx);
+    assert_eq!(p.len(), 3);
+    assert!(p[0].args[4].contains("pg_isready") && p[0].args[4].contains("-h 127.0.0.1"), "{:?}", p[0].args);
+    // la restauration n'a lieu qu'une fois la base prête
+    let calls = fx.exec.calls();
+    let last_probe = calls.iter().rposition(|c| c.command == "docker" && c.args.get(2).map(|a| a == "sh").unwrap_or(false)).unwrap();
+    let restore = calls.iter().position(|c| c.args.iter().any(|a| a == "pg_restore")).unwrap();
+    assert!(last_probe < restore);
+
+    let report = run_fast(&fx, &opts("ghost"));
+    let _ = report;
+    assert!(probes(&fx).iter().any(|c| c.args[4].contains("mysqladmin") && c.args[4].contains("--protocol=TCP")));
+}
+
+#[test]
+fn test_database_not_ready_in_time_fails_without_restoring() {
+    let fx = fixture();
+    *fx.exec.probe_codes.lock().unwrap() = vec![2];
+    let report = run_fast(&fx, &opts("authentik"));
+    let db = step(&report, "authentik", "base 'authentik'");
+    assert_eq!(db.status, StepStatus::Failed);
+    assert!(db.detail.contains("n'accepte pas les connexions"), "{}", db.detail);
+    assert!(fx.exec.stdin_seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn test_missing_probe_tool_does_not_block_restore() {
+    let fx = fixture();
+    *fx.exec.probe_codes.lock().unwrap() = vec![127];
+    let report = run_fast(&fx, &opts("authentik"));
+    assert_eq!(report.failed(), 0, "{}", report.render());
+    assert_eq!(probes(&fx).len(), 1);
+    assert_eq!(fx.exec.stdin_seen.lock().unwrap()[0].1, b"PGDMP-new");
+}
+
+#[test]
+fn test_work_dir_option_only_removes_its_dedicated_subfolder() {
+    let fx = fixture();
+    let parent = fx.env.temp_dir.path().join("my-tmp");
+    fs::create_dir_all(&parent).unwrap();
+    fs::write(parent.join("precious.txt"), b"ne pas supprimer").unwrap();
+
+    let mut o = opts("authentik");
+    o.work_dir = Some(parent.clone());
+    let report = run(&fx, &o);
+    assert_eq!(report.failed(), 0, "{}", report.render());
+
+    assert!(parent.join("precious.txt").exists(), "le dossier --work-dir ne doit pas être vidé");
+    assert!(!parent.join(".restore-s002").exists(), "le sous-dossier de travail doit être nettoyé");
+    let dl = fx.exec.find("timeout", "-k");
+    assert!(dl.iter().any(|c| c.args.iter().any(|a| a.contains(".restore-s002"))));
+}
+
+#[test]
+fn test_mysql_verification_never_puts_password_in_arguments() {
+    let fx = fixture();
+    std::env::set_var("GHOST_VERIFY_PWD", "s3cr3t");
+    let mut fx = fx;
+    let ghost = fx.config.profiles.iter_mut().find(|p| p.name == "ghost").unwrap();
+    ghost.source.password_env = Some("GHOST_VERIFY_PWD".into());
+    let _ = run(&fx, &opts("ghost"));
+    for c in fx.exec.calls() {
+        assert!(!c.args.iter().any(|a| a.contains("s3cr3t")), "mot de passe en argument : {:?}", c);
+    }
+    assert!(fx.exec.calls().iter().any(|c| c.args.iter().any(|a| a == "SHOW TABLES;")));
 }
