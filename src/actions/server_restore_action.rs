@@ -504,7 +504,7 @@ impl<'a> ServerRestoreAction<'a> {
                 continue;
             }
             let mut present: Vec<PathBuf> = Vec::new();
-            let app_dir = apps_root.join(&app_canonical);
+            let app_dir = resolve_app_dir(&apps_root, &app_canonical, discovered_name.map(|d| d.as_str()));
             if exists_non_empty(&app_dir) {
                 present.push(app_dir);
             }
@@ -591,7 +591,12 @@ impl<'a> ServerRestoreAction<'a> {
 
             let dbs: Vec<&&BackupProfile> = profiles.iter().filter(|p| is_database(p.profile_type)).collect();
             if opts.start {
-                let dir = apps_root.join(app);
+                let discovered = config_sources
+                    .iter()
+                    .flat_map(|s| s.discovered.iter())
+                    .find(|d| d.eq_ignore_ascii_case(app))
+                    .map(|d| d.as_str());
+                let dir = resolve_app_dir(&apps_root, app, discovered);
                 self.start_application(app, &dir, &dbs, opts, &mut report);
             }
             for p in dbs {
@@ -785,7 +790,7 @@ impl<'a> ServerRestoreAction<'a> {
                     return Err(DomainError::Config(format!(
                         "le conteneur '{}' n'est pas démarré : lancer `docker compose --project-directory {} up -d` puis relancer la restauration, ou utiliser --start",
                         container,
-                        apps_root.join(app).display()
+                        resolve_app_dir(apps_root, app, None).display()
                     )));
                 }
                 self.wait_for_database_ready(profile, container)?;
@@ -900,7 +905,12 @@ impl<'a> ServerRestoreAction<'a> {
             ProfileType::Mongo => "admin",
             _ => return None,
         });
-        let db = src.database.as_deref().unwrap_or(user);
+        // Mêmes bases par défaut que DatabaseProvider::restore_* : on vérifie la base restaurée.
+        let db = src.database.as_deref().unwrap_or(match profile.profile_type {
+            ProfileType::Postgres => "postgres",
+            ProfileType::Mysql | ProfileType::Mariadb => "mysql",
+            _ => "admin",
+        });
 
         let (cmd, args, envs): (&str, Vec<String>, Vec<(String, String)>) = match profile.profile_type {
             ProfileType::Postgres => (
@@ -933,15 +943,23 @@ impl<'a> ServerRestoreAction<'a> {
                     envs,
                 )
             }
-            ProfileType::Mongo => (
-                "docker",
-                vec![
-                    "exec".into(), "-i".into(), container.into(),
-                    "mongosh".into(), "--quiet".into(), "--eval".into(),
-                    "db.getCollectionNames().join('\\n')".into(), db.into(),
-                ],
-                vec![],
-            ),
+            ProfileType::Mongo => {
+                // Sans `database`, mongorestore a restauré toutes les bases : on les liste.
+                let eval = if src.database.is_some() {
+                    "db.getCollectionNames().join('\\n')"
+                } else {
+                    "db.adminCommand({listDatabases: 1}).databases.map(d => d.name).join('\\n')"
+                };
+                (
+                    "docker",
+                    vec![
+                        "exec".into(), "-i".into(), container.into(),
+                        "mongosh".into(), "--quiet".into(), "--eval".into(),
+                        eval.into(), db.into(),
+                    ],
+                    vec![],
+                )
+            }
             _ => return None,
         };
 
@@ -951,7 +969,12 @@ impl<'a> ServerRestoreAction<'a> {
             Ok(out) if out.success => {
                 let text = out.stdout.trim();
                 let preview: String = text.lines().take(20).collect::<Vec<_>>().join("\n");
-                Some(format!("Vérification DB ({}):\n{}", db, preview))
+                let scope = if profile.profile_type == ProfileType::Mongo && src.database.is_none() {
+                    "toutes les bases"
+                } else {
+                    db
+                };
+                Some(format!("Vérification DB ({}):\n{}", scope, preview))
             }
             Ok(out) => Some(format!("Vérification DB échouée: {}", out.stderr.trim())),
             Err(e) => Some(format!("Vérification DB impossible: {}", e)),
@@ -1119,6 +1142,24 @@ impl<'a> ServerRestoreAction<'a> {
             candidates.join(", ")
         )))
     }
+}
+
+/// Dossier d'une application sous `apps_root`, résolu sans tenir compte de la casse :
+/// le profil `Redmine` correspond au dossier `/opt/redmine` (nom découvert dans le snapshot,
+/// sinon dossier existant sur le disque, sinon `apps_root/<app>`).
+fn resolve_app_dir(apps_root: &Path, app: &str, discovered: Option<&str>) -> PathBuf {
+    if let Some(d) = discovered {
+        return apps_root.join(d);
+    }
+    if let Ok(entries) = fs::read_dir(apps_root) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.eq_ignore_ascii_case(app) && e.path().is_dir() {
+                return e.path();
+            }
+        }
+    }
+    apps_root.join(app)
 }
 
 /// Protège une valeur pour l'insérer dans une commande `sh -c`.
