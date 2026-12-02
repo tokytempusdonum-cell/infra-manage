@@ -423,3 +423,51 @@ fn test_restic_remote_without_local_repository_is_rejected() {
     let err = config.validate().expect_err("dépôt distant + remote sans destination.path");
     assert!(err.to_string().contains("dépôt local"), "{}", err);
 }
+
+#[test]
+fn test_backup_name_includes_dbms_version_tag() {
+    let env = TestEnvironment::new();
+    let config = env.build_sample_config();
+    let storage = env.storage();
+
+    env.executor.set_command_response(
+        "docker",
+        backup_cli::core::abstract_traits::ExecutionOutput {
+            stdout: "pg_dump (PostgreSQL) 16.3\n".to_string(),
+            stderr: String::new(),
+            exit_code: 0,
+            success: true,
+        },
+    );
+
+    let action = BackupAction::new(
+        &env.executor,
+        &storage,
+        &env.lock_service,
+        &env.notifier,
+    );
+
+    action
+        .execute(&config, Some("authentik"), false)
+        .expect("Échec sauvegarde postgres");
+
+    let backups = storage
+        .list_backups(&env.backup_dir, Some("authentik"))
+        .expect("Échec listing");
+    assert_eq!(backups.len(), 1);
+    let file_name = backups[0]
+        .file_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    assert!(
+        file_name.contains("_postgres-16.3_backup."),
+        "nom de fichier inattendu : {}",
+        file_name
+    );
+    assert!(
+        backups[0].id.contains("_postgres-16.3_backup"),
+        "id inattendu : {}",
+        backups[0].id
+    );
+}

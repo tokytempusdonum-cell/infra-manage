@@ -596,4 +596,127 @@ impl<'a> DatabaseProvider<'a> {
         info!("[LOG DATABASE] Restauration MongoDB réussie.");
         Ok(())
     }
+
+    /// Retourne une étiquette de version du SGBD adaptée au nom de fichier.
+    ///
+    /// Exemples : `postgres-16.3`, `mysql-8.0.36`, `mariadb-11.4.2`, `mongo-7.0.5`.
+    /// En cas d'échec, retourne `None` pour ne pas bloquer la sauvegarde.
+    pub fn dbms_version_tag(&self, profile: &BackupProfile) -> Option<String> {
+        let (label, tool) = match profile.profile_type {
+            crate::core::model::ProfileType::Postgres => ("postgres", "pg_dump"),
+            crate::core::model::ProfileType::Mysql => ("mysql", "mysqldump"),
+            crate::core::model::ProfileType::Mariadb => ("mariadb", "mariadb-dump"),
+            crate::core::model::ProfileType::Mongo => ("mongo", "mongodump"),
+            _ => return None,
+        };
+
+        let (command, args): (String, Vec<String>) =
+            if let Some(container) = &profile.source.container_name {
+                (
+                    "docker".to_string(),
+                    vec![
+                        "exec".to_string(),
+                        container.clone(),
+                        tool.to_string(),
+                        "--version".to_string(),
+                    ],
+                )
+            } else {
+                (tool.to_string(), vec!["--version".to_string()])
+            };
+
+        let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let output = match self.executor.execute(&command, &args_ref, &[]) {
+            Ok(o) if o.success => o,
+            Ok(o) => {
+                info!(
+                    "[LOG DATABASE] Impossible d'obtenir la version {} (code {}) : {}",
+                    tool,
+                    o.exit_code,
+                    o.stderr.trim()
+                );
+                return None;
+            }
+            Err(e) => {
+                info!(
+                    "[LOG DATABASE] Impossible d'obtenir la version {} : {}",
+                    tool, e
+                );
+                return None;
+            }
+        };
+
+        let raw = if output.stdout.trim().is_empty() {
+            output.stderr.trim()
+        } else {
+            output.stdout.trim()
+        };
+        let version = extract_version_number(raw)?;
+        Some(format!("{}-{}", label, sanitize_version_for_filename(&version)))
+    }
+}
+
+fn extract_version_number(raw: &str) -> Option<String> {
+    let first_line = raw.lines().next().unwrap_or(raw);
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for ch in first_line.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+            current.push(ch);
+        } else {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+
+    for token in &tokens {
+        if looks_like_version(token) {
+            return Some(token.trim_start_matches('v').to_string());
+        }
+    }
+    tokens
+        .into_iter()
+        .find(|t| t.chars().any(|c| c.is_ascii_digit()))
+        .map(|t| t.trim_start_matches('v').to_string())
+}
+
+fn looks_like_version(token: &str) -> bool {
+    let t = token.trim_start_matches('v');
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+    for ch in t.chars() {
+        if ch.is_ascii_digit() {
+            saw_digit = true;
+        } else if ch == '.' {
+            saw_dot = true;
+        } else if ch == '-' || ch == '_' || ch.is_ascii_alphabetic() {
+            // autorise les suffixes comme 16.3-alpine, mais exige chiffre+point
+        } else {
+            return false;
+        }
+    }
+    saw_digit && saw_dot
+}
+
+fn sanitize_version_for_filename(version: &str) -> String {
+    let sanitized: String = version
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_matches(|c: char| c == '_' || c == '-' || c == '.');
+    if trimmed.is_empty() {
+        "unknown".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }

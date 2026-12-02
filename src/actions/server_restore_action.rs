@@ -222,7 +222,11 @@ fn artifact_extensions(kind: ProfileType) -> &'static [&'static str] {
     }
 }
 
-/// Date d'une sauvegarde si `file_name` est un artefact de ce profil (`<horodatage>_<profil>_backup.<ext>`).
+/// Date d'une sauvegarde si `file_name` est un artefact de ce profil.
+///
+/// Formats acceptés :
+/// - `<horodatage>_<profil>_backup.<ext>`
+/// - `<horodatage>_<profil>_<sgbd-version>_backup.<ext>`
 fn artifact_timestamp(file_name: &str, profile: &BackupProfile) -> Option<NaiveDateTime> {
     if file_name.len() <= TIMESTAMP_LEN + 1 || !file_name.is_char_boundary(TIMESTAMP_LEN) {
         return None;
@@ -231,10 +235,26 @@ fn artifact_timestamp(file_name: &str, profile: &BackupProfile) -> Option<NaiveD
     let ts = NaiveDateTime::parse_from_str(stamp, TIMESTAMP_FORMAT).ok()?;
     let rest = rest.strip_prefix('_')?;
     let rest = rest.strip_prefix(profile.name.as_str())?;
-    let ext = rest.strip_prefix("_backup.")?;
+    let ext = artifact_backup_extension(rest)?;
     artifact_extensions(profile.profile_type)
         .contains(&ext)
         .then_some(ts)
+}
+
+fn artifact_backup_extension(rest_after_profile: &str) -> Option<&str> {
+    if let Some(ext) = rest_after_profile.strip_prefix("_backup.") {
+        return Some(ext);
+    }
+    let rest = rest_after_profile.strip_prefix('_')?;
+    let (tag, ext) = rest.rsplit_once("_backup.")?;
+    let is_dbms_tag = ["postgres-", "mysql-", "mariadb-", "mongo-", "mongodb-"]
+        .iter()
+        .any(|p| tag.starts_with(p));
+    if is_dbms_tag {
+        Some(ext)
+    } else {
+        None
+    }
 }
 
 /// Dernier artefact d'un profil parmi `files`, éventuellement antérieur à `before`.

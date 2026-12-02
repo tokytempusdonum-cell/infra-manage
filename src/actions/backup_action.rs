@@ -195,7 +195,19 @@ impl<'a> BackupAction<'a> {
         fs::create_dir_all(base_dir)?;
 
         let timestamp_str = Utc::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-        let backup_id = format!("{}_{}_backup", timestamp_str, profile.name);
+        let dbms_tag = if matches!(
+            profile.profile_type,
+            ProfileType::Postgres | ProfileType::Mysql | ProfileType::Mariadb | ProfileType::Mongo
+        ) {
+            let db_provider = DatabaseProvider::new(self.executor);
+            db_provider.dbms_version_tag(profile)
+        } else {
+            None
+        };
+        let backup_id = match dbms_tag {
+            Some(tag) => format!("{}_{}_{}_backup", timestamp_str, profile.name, tag),
+            None => format!("{}_{}_backup", timestamp_str, profile.name),
+        };
 
         if dry_run {
             info!(

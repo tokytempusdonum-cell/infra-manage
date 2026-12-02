@@ -80,9 +80,11 @@ impl<'a> DiskStorageEngine<'a> {
                 .unwrap_or(&file_name)
                 .to_string();
             // `<AAAA-MM-JJ_HH-MM-SS>_<profil>_backup` -> `<profil>`
+            // `<AAAA-MM-JJ_HH-MM-SS>_<profil>_<sgbd-version>_backup` -> `<profil>`
             let profile_name = id
                 .get(20..)
                 .and_then(|rest| rest.strip_suffix("_backup"))
+                .map(strip_dbms_version_suffix)
                 .filter(|p| !p.is_empty())
                 .map(|p| p.to_string())
                 .unwrap_or_else(|| id.clone());
@@ -149,6 +151,22 @@ impl<'a> DiskStorageEngine<'a> {
 
         fs::rename(temp_path, manifest_path)?;
         Ok(())
+    }
+}
+
+fn strip_dbms_version_suffix(profile_part: &str) -> &str {
+    const PREFIXES: [&str; 4] = ["_postgres-", "_mysql-", "_mariadb-", "_mongo-"];
+    let mut cut: Option<usize> = None;
+    for prefix in PREFIXES {
+        if let Some(idx) = profile_part.rfind(prefix) {
+            if cut.map(|c| idx > c).unwrap_or(true) {
+                cut = Some(idx);
+            }
+        }
+    }
+    match cut {
+        Some(idx) => &profile_part[..idx],
+        None => profile_part,
     }
 }
 

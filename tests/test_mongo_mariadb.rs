@@ -83,7 +83,7 @@ fn test_mongo_backup_container_with_password_keeps_secret_out_of_args() {
         .executor
         .get_calls()
         .into_iter()
-        .find(|c| c.args.iter().any(|a| a.contains("mongodump")))
+        .find(|c| c.args.iter().any(|a| a.contains("mongodump")) && !c.args.contains(&"--version".to_string()))
         .expect("mongodump non appelé");
     assert_eq!(call.command, "docker");
     for expected in ["--archive", "--gzip", "--quiet", "--db", "appdb", "--username", "root",
@@ -119,7 +119,7 @@ fn test_mongo_backup_host_mode_without_auth_calls_mongodump_directly() {
         .executor
         .get_calls()
         .into_iter()
-        .find(|c| c.command == "mongodump")
+        .find(|c| c.command == "mongodump" && !c.args.contains(&"--version".to_string()))
         .expect("mongodump direct attendu");
     assert!(call.args.windows(2).any(|w| w[0] == "--host" && w[1] == "10.0.0.5:27018"));
     // Pas de --db : toutes les bases
@@ -265,7 +265,7 @@ fn test_mariadb_backup_uses_mariadb_dump_and_restore_uses_mariadb_client() {
         .executor
         .get_calls()
         .into_iter()
-        .find(|c| c.args.contains(&"mariadb-dump".to_string()))
+        .find(|c| c.args.contains(&"mariadb-dump".to_string()) && !c.args.contains(&"--version".to_string()))
         .expect("mariadb-dump non appelé");
     assert!(!dump.args.contains(&"mysqldump".to_string()));
     for expected in ["--single-transaction", "--routines", "--triggers", "--events", "shop"] {
