@@ -427,6 +427,11 @@ pub struct SourceConfig {
     /// Base d'authentification MongoDB (`--authenticationDatabase`, "admin" par défaut).
     pub auth_database: Option<String>,
 
+    /// Désactive l'authentification MongoDB (utile pour les instances sans auth).
+    /// Quand `true`, aucun argument `--username`/`--password` n'est envoyé.
+    #[serde(default)]
+    pub no_auth: bool,
+
     /// Nom de la variable d'environnement contenant le mot de passe.
     pub password_env: Option<String>,
 
@@ -744,7 +749,7 @@ impl AppConfig {
                     )));
                 }
                 let has_password = src.password_env.is_some() || src.password_file.is_some();
-                if has_password && src.username.is_none() {
+                if !src.no_auth && has_password && src.username.is_none() {
                     return Err(DomainError::Config(format!(
                         "Profil MongoDB '{}' : 'username' requis lorsqu'un mot de passe est fourni",
                         profile.name

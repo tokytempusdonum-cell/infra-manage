@@ -416,15 +416,17 @@ impl<'a> DatabaseProvider<'a> {
             args.push(format!("{}:{}", host, port));
         }
 
-        if let Some(user) = &src.username {
-            args.push("--username".to_string());
-            args.push(user.clone());
-            args.push("--authenticationDatabase".to_string());
-            args.push(
-                src.auth_database
-                    .clone()
-                    .unwrap_or_else(|| "admin".to_string()),
-            );
+        if !src.no_auth {
+            if let Some(user) = &src.username {
+                args.push("--username".to_string());
+                args.push(user.clone());
+                args.push("--authenticationDatabase".to_string());
+                args.push(
+                    src.auth_database
+                        .clone()
+                        .unwrap_or_else(|| "admin".to_string()),
+                );
+            }
         }
         args
     }
@@ -486,7 +488,11 @@ impl<'a> DatabaseProvider<'a> {
     /// Sans `database`, toutes les bases de l'instance sont sauvegardées.
     pub fn dump_mongo(&self, profile: &BackupProfile, output_file: &Path) -> DomainResult<u64> {
         let src = &profile.source;
-        let password = self.resolve_password(profile)?;
+        let password = if src.no_auth {
+            None
+        } else {
+            self.resolve_password(profile)?
+        };
 
         // --quiet : évite de saturer le tube stderr (lu seulement après la fin du processus).
         let mut tool_args = vec!["--archive".to_string(), "--quiet".to_string()];
@@ -533,7 +539,11 @@ impl<'a> DatabaseProvider<'a> {
         dest_db_override: Option<&str>,
     ) -> DomainResult<()> {
         let src = &profile.source;
-        let password = self.resolve_password(profile)?;
+        let password = if src.no_auth {
+            None
+        } else {
+            self.resolve_password(profile)?
+        };
 
         let mut tool_args = vec!["--archive".to_string(), "--drop".to_string()];
         if archive_file
