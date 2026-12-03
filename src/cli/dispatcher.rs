@@ -7,13 +7,17 @@ use crate::actions::history_action::HistoryAction;
 use crate::actions::restore_action::RestoreAction;
 use crate::actions::retention_action::RetentionAction;
 use crate::actions::scheduler_action::SchedulerAction;
-use crate::actions::server_restore_action::{parse_before, ServerRestoreAction, ServerRestoreOptions};
+use crate::actions::server_restore_action::{
+    parse_before, ServerRestoreAction, ServerRestoreOptions,
+};
 use crate::actions::validation_action::{ValidateConfigAction, VerifyBackupAction};
 use crate::cli::args::{
     BackupSubcommands, Commands, ConfigSubcommands, NotifySubcommands, RestoreSubcommands,
     RetentionSubcommands, SchedulerSubcommands,
 };
-use crate::core::abstract_traits::{CommandExecutor, LockService, NotificationService, StorageEngine};
+use crate::core::abstract_traits::{
+    CommandExecutor, LockService, NotificationService, StorageEngine,
+};
 use crate::core::exceptions::{DomainError, DomainResult};
 use crate::core::model::AppConfig;
 use crate::env_loader;
@@ -45,7 +49,11 @@ impl<'a> CommandDispatcher<'a> {
     }
 
     /// Résout le chemin de configuration à utiliser.
-    fn resolve_config_path<'b>(&self, cli_default: &'b Path, opt_path: Option<&'b PathBuf>) -> &'b Path {
+    fn resolve_config_path<'b>(
+        &self,
+        cli_default: &'b Path,
+        opt_path: Option<&'b PathBuf>,
+    ) -> &'b Path {
         if let Some(p) = opt_path {
             p.as_path()
         } else {
@@ -104,7 +112,9 @@ impl<'a> CommandDispatcher<'a> {
         if let Some(_env_path) = &env_backup {
             match env_loader::load_dotenv_for_config(&backup_yml) {
                 Ok(Some(p)) => info!("[LOG RESTORE] .env.backup chargé: {:?}", p),
-                Ok(None) => info!("[LOG RESTORE] Aucun .env.backup chargé à côté du backup.yml téléchargé"),
+                Ok(None) => {
+                    info!("[LOG RESTORE] Aucun .env.backup chargé à côté du backup.yml téléchargé")
+                }
                 Err(e) => {
                     return Err(DomainError::Config(format!(
                         "Impossible de charger .env.backup téléchargé: {}",
@@ -141,9 +151,10 @@ impl<'a> CommandDispatcher<'a> {
 
     fn patch_local_paths(&self, fetched: &mut AppConfig, bootstrap: &AppConfig) {
         // rclone_config
-        if let (Some(f_storage), Some(b_storage)) =
-            (fetched.settings.storage.as_mut(), bootstrap.settings.storage.as_ref())
-        {
+        if let (Some(f_storage), Some(b_storage)) = (
+            fetched.settings.storage.as_mut(),
+            bootstrap.settings.storage.as_ref(),
+        ) {
             if let Some(rc) = &f_storage.rclone_config {
                 if !rc.exists() {
                     if let Some(b_rc) = &b_storage.rclone_config {
@@ -153,7 +164,12 @@ impl<'a> CommandDispatcher<'a> {
                         }
                     }
                 }
-            } else if b_storage.rclone_config.as_ref().map(|p| p.exists()).unwrap_or(false) {
+            } else if b_storage
+                .rclone_config
+                .as_ref()
+                .map(|p| p.exists())
+                .unwrap_or(false)
+            {
                 f_storage.rclone_config = b_storage.rclone_config.clone();
             }
         }
@@ -208,7 +224,10 @@ impl<'a> CommandDispatcher<'a> {
                     let config = ValidateConfigAction::execute(&file)?;
                     println!("Configuration valide ({:?})", file);
                     println!("Version : {}", config.version);
-                    println!("Dossier de sauvegarde : {:?}", config.settings.backup_directory);
+                    println!(
+                        "Dossier de sauvegarde : {:?}",
+                        config.settings.backup_directory
+                    );
                     println!("Profils détectés ({}):", config.profiles.len());
                     for p in &config.profiles {
                         println!(
@@ -300,9 +319,16 @@ impl<'a> CommandDispatcher<'a> {
                             println!("Détails de la sauvegarde : {}", m.id);
                             println!("  Profil       : {}", m.profile_name);
                             println!("  Type         : {:?}", m.profile_type);
-                            println!("  Date         : {}", m.created_at.format("%Y-%m-%d %H:%M:%S UTC"));
+                            println!(
+                                "  Date         : {}",
+                                m.created_at.format("%Y-%m-%d %H:%M:%S UTC")
+                            );
                             println!("  Fichier      : {:?}", m.file_path);
-                            println!("  Taille       : {} octets ({:.2} Mo)", m.file_size, m.file_size as f64 / 1_048_576.0);
+                            println!(
+                                "  Taille       : {} octets ({:.2} Mo)",
+                                m.file_size,
+                                m.file_size as f64 / 1_048_576.0
+                            );
                             println!("  SHA-256      : {}", m.checksum_sha256);
                             println!("  Compression  : {:?}", m.compression);
                             println!("  Statut       : {:?}", m.status);
@@ -343,8 +369,8 @@ impl<'a> CommandDispatcher<'a> {
                         }
                     })?;
                     let config = self.resolve_server_config(&bootstrap, &server, default_config)?;
-                    let listing =
-                        ServerRestoreAction::new(self.executor, self.storage).list(&config, &server)?;
+                    let listing = ServerRestoreAction::new(self.executor, self.storage)
+                        .list(&config, &server)?;
                     println!("{}", listing.render());
                     Ok(())
                 }
@@ -406,7 +432,9 @@ impl<'a> CommandDispatcher<'a> {
                         )
                     })?;
                     let application = args.application.ok_or_else(|| {
-                        DomainError::Config("--application <nom|all> est requis avec --server".to_string())
+                        DomainError::Config(
+                            "--application <nom|all> est requis avec --server".to_string(),
+                        )
                     })?;
                     let before = args.before.as_deref().map(parse_before).transpose()?;
                     let bootstrap = ValidateConfigAction::execute(default_config).map_err(|e| {
@@ -437,7 +465,10 @@ impl<'a> CommandDispatcher<'a> {
                     if report.failed() > 0 {
                         Err(DomainError::Execution {
                             command: "restore".to_string(),
-                            message: format!("{} étape(s) de restauration en échec", report.failed()),
+                            message: format!(
+                                "{} étape(s) de restauration en échec",
+                                report.failed()
+                            ),
                             exit_code: Some(1),
                         })
                     } else {
@@ -493,11 +524,8 @@ impl<'a> CommandDispatcher<'a> {
                 } => {
                     let path = self.resolve_config_path(default_config, opt_cfg.as_ref());
                     let config = ValidateConfigAction::execute(path)?;
-                    let crontab = SchedulerAction::generate_crontab(
-                        &config,
-                        path,
-                        binary_path.as_deref(),
-                    )?;
+                    let crontab =
+                        SchedulerAction::generate_crontab(&config, path, binary_path.as_deref())?;
                     println!("{}", crontab);
                     Ok(())
                 }
@@ -506,7 +534,7 @@ impl<'a> CommandDispatcher<'a> {
                 NotifySubcommands::Test { message } => {
                     if !self.notifier.is_configured() {
                         return Err(DomainError::Notification(
-                            "notifications désactivées ou webhook non configuré \
+                            "notifications désactivées ou aucun canal configuré \
                              (vérifie settings.notifications dans la configuration)"
                                 .to_string(),
                         ));
@@ -527,7 +555,10 @@ impl Drop for RemoveDirOnDrop {
     fn drop(&mut self) {
         if let Err(e) = std::fs::remove_dir_all(&self.0) {
             if e.kind() != std::io::ErrorKind::NotFound {
-                warn!("[LOG RESTORE] Dossier temporaire {:?} non supprimé : {}", self.0, e);
+                warn!(
+                    "[LOG RESTORE] Dossier temporaire {:?} non supprimé : {}",
+                    self.0, e
+                );
             }
         }
     }

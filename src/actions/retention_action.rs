@@ -1,7 +1,7 @@
 //! Action de gestion du cycle de vie et de rotation des anciennes sauvegardes.
 
-use std::collections::{HashMap, HashSet};
 use chrono::{Datelike, Duration, Utc};
+use std::collections::{HashMap, HashSet};
 use tracing::info;
 
 use crate::core::abstract_traits::StorageEngine;
@@ -156,7 +156,11 @@ impl<'a> RetentionAction<'a> {
             if let Some(weekly_count) = policy.weekly {
                 let mut weekly_groups: HashMap<String, &BackupMetadata> = HashMap::new();
                 for b in backups {
-                    let key = format!("{}-W{:02}", b.created_at.iso_week().year(), b.created_at.iso_week().week());
+                    let key = format!(
+                        "{}-W{:02}",
+                        b.created_at.iso_week().year(),
+                        b.created_at.iso_week().week()
+                    );
                     weekly_groups
                         .entry(key)
                         .and_modify(|existing| {
@@ -187,7 +191,8 @@ impl<'a> RetentionAction<'a> {
                         })
                         .or_insert(b);
                 }
-                let mut sorted_months: Vec<&BackupMetadata> = monthly_groups.into_values().collect();
+                let mut sorted_months: Vec<&BackupMetadata> =
+                    monthly_groups.into_values().collect();
                 sorted_months.sort_by(|a, b| b.created_at.cmp(&a.created_at));
                 for b in sorted_months.into_iter().take(monthly_count as usize) {
                     keep_ids.insert(b.id.clone());

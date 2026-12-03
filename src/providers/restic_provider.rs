@@ -1,8 +1,8 @@
 //! Adaptateur pour les opérations de sauvegarde incrémentale et dédupliquée avec Restic.
 
+use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use chrono::{DateTime, Utc};
 use tracing::{debug, info, warn};
 use walkdir::WalkDir;
 
@@ -140,10 +140,7 @@ impl<'a> ResticProvider<'a> {
             if path.exists() {
                 selected.insert(path.clone());
             } else {
-                debug!(
-                    "[LOG RESTIC] Chemin source inexistant ignoré : {:?}",
-                    path
-                );
+                debug!("[LOG RESTIC] Chemin source inexistant ignoré : {:?}", path);
             }
         }
 
@@ -428,7 +425,10 @@ impl<'a> ResticProvider<'a> {
     }
 
     /// Liste les snapshots du dépôt (identifiant complet et date), du plus ancien au plus récent.
-    pub fn list_snapshots(&self, profile: &BackupProfile) -> DomainResult<Vec<(String, DateTime<Utc>)>> {
+    pub fn list_snapshots(
+        &self,
+        profile: &BackupProfile,
+    ) -> DomainResult<Vec<(String, DateTime<Utc>)>> {
         let envs_owned = self.build_envs(profile)?;
         let envs_ref: Vec<(&str, &str)> = envs_owned
             .iter()
@@ -446,9 +446,13 @@ impl<'a> ResticProvider<'a> {
             });
         }
 
-        let parsed: serde_json::Value = serde_json::from_str(output.stdout.trim()).map_err(|e| {
-            DomainError::Storage(format!("Sortie 'restic snapshots --json' illisible : {}", e))
-        })?;
+        let parsed: serde_json::Value =
+            serde_json::from_str(output.stdout.trim()).map_err(|e| {
+                DomainError::Storage(format!(
+                    "Sortie 'restic snapshots --json' illisible : {}",
+                    e
+                ))
+            })?;
         let mut snapshots: Vec<(String, DateTime<Utc>)> = parsed
             .as_array()
             .map(|list| {
@@ -501,9 +505,9 @@ impl<'a> ResticProvider<'a> {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
 
-        let output = self
-            .executor
-            .execute("restic", &["ls", snapshot_id, root, "--json"], &envs_ref)?;
+        let output =
+            self.executor
+                .execute("restic", &["ls", snapshot_id, root, "--json"], &envs_ref)?;
         if !output.success {
             return Err(DomainError::Execution {
                 command: "restic ls".to_string(),
@@ -518,10 +522,16 @@ impl<'a> ResticProvider<'a> {
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("dir"))
-            .filter_map(|v| v.get("path").and_then(|p| p.as_str()).map(|p| p.to_string()))
+            .filter_map(|v| {
+                v.get("path")
+                    .and_then(|p| p.as_str())
+                    .map(|p| p.to_string())
+            })
             .filter(|path| {
                 path.strip_prefix(root_trimmed)
-                    .map(|rest| rest.starts_with('/') && !rest[1..].is_empty() && !rest[1..].contains('/'))
+                    .map(|rest| {
+                        rest.starts_with('/') && !rest[1..].is_empty() && !rest[1..].contains('/')
+                    })
                     .unwrap_or(false)
             })
             .collect();
@@ -587,7 +597,6 @@ impl<'a> ResticProvider<'a> {
         Ok(matches)
     }
 }
-
 
 fn matches_config_patterns(path: &Path, root: &Path, patterns: &[glob::Pattern]) -> bool {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");

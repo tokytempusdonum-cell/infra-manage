@@ -66,7 +66,15 @@ fn test_concurrent_writes_to_shared_index_lose_nothing() {
                     duration_seconds: 0.0,
                 };
                 storage.save_metadata(&dir, &meta).unwrap();
-                HistoryAction::record(&dir, "backup", Some(&meta.profile_name), Some(&meta.id), "SUCCESS", "ok").unwrap();
+                HistoryAction::record(
+                    &dir,
+                    "backup",
+                    Some(&meta.profile_name),
+                    Some(&meta.id),
+                    "SUCCESS",
+                    "ok",
+                )
+                .unwrap();
             })
         })
         .collect();
@@ -92,11 +100,15 @@ fn test_real_lock_blocks_same_profile_but_not_another() {
     let lock_a = config.profile_lock_path(&config.profiles[0]);
     let lock_b = config.profile_lock_path(&config.profiles[1]);
 
-    let guard_a = svc.acquire_lock(&lock_a).expect("premier verrou du profil A");
+    let guard_a = svc
+        .acquire_lock(&lock_a)
+        .expect("premier verrou du profil A");
     // Même profil : refusé tant que le premier tourne
     assert!(svc.acquire_lock(&lock_a).is_err());
     // Autre profil : autorisé en parallèle
-    let _guard_b = svc.acquire_lock(&lock_b).expect("le profil B doit pouvoir tourner");
+    let _guard_b = svc
+        .acquire_lock(&lock_b)
+        .expect("le profil B doit pouvoir tourner");
 
     // Après libération, le profil A peut repartir
     drop(guard_a);

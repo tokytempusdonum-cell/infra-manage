@@ -17,12 +17,8 @@ fn test_restore_postgres_nominal() {
     let storage = env.storage();
 
     // 1. Création préalable d'une sauvegarde
-    let backup_action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let backup_action =
+        BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     backup_action
         .execute(&config, Some("authentik"), false)
         .unwrap();
@@ -43,7 +39,10 @@ fn test_restore_postgres_nominal() {
     let has_pg_restore = calls
         .iter()
         .any(|c| c.args.contains(&"pg_restore".to_string()));
-    assert!(has_pg_restore, "pg_restore aurait dû être exécuté via docker exec");
+    assert!(
+        has_pg_restore,
+        "pg_restore aurait dû être exécuté via docker exec"
+    );
 }
 
 #[test]
@@ -54,12 +53,8 @@ fn test_restore_filesystem_nominal() {
     config.profiles[2].source.paths = Some(vec![src_dir]);
 
     let storage = env.storage();
-    let backup_action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let backup_action =
+        BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     backup_action
         .execute(&config, Some("configs"), false)
         .unwrap();
@@ -73,20 +68,18 @@ fn test_restore_filesystem_nominal() {
 
     let restore_action = RestoreAction::new(&env.executor, &storage);
     restore_action
-        .execute(
-            &config,
-            backup_id,
-            Some(&restore_target),
-            None,
-            None,
-            false,
-        )
+        .execute(&config, backup_id, Some(&restore_target), None, None, false)
         .expect("Restauration filesystem échouée");
 
     // Vérification des fichiers restaurés
     assert!(restore_target.exists());
-    let restored_file = restore_target.join(env.temp_dir.path().strip_prefix("/").unwrap()).join("source_files/data.txt");
-    assert!(restored_file.exists(), "Le fichier data.txt aurait dû être extrait");
+    let restored_file = restore_target
+        .join(env.temp_dir.path().strip_prefix("/").unwrap())
+        .join("source_files/data.txt");
+    assert!(
+        restored_file.exists(),
+        "Le fichier data.txt aurait dû être extrait"
+    );
 }
 
 #[test]
@@ -97,12 +90,8 @@ fn test_restore_fails_when_target_not_empty_without_force() {
     config.profiles[2].source.paths = Some(vec![src_dir]);
 
     let storage = env.storage();
-    let backup_action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let backup_action =
+        BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     backup_action
         .execute(&config, Some("configs"), false)
         .unwrap();
@@ -114,7 +103,11 @@ fn test_restore_fails_when_target_not_empty_without_force() {
 
     let target_dir = env.temp_dir.path().join("existing_target");
     fs::create_dir_all(&target_dir).unwrap();
-    fs::write(target_dir.join("critical_data.txt"), "Données existantes importantes").unwrap();
+    fs::write(
+        target_dir.join("critical_data.txt"),
+        "Données existantes importantes",
+    )
+    .unwrap();
 
     let restore_action = RestoreAction::new(&env.executor, &storage);
     let result = restore_action.execute(
@@ -143,12 +136,8 @@ fn test_restore_succeeds_when_force_is_true() {
     config.profiles[2].source.paths = Some(vec![src_dir]);
 
     let storage = env.storage();
-    let backup_action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let backup_action =
+        BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     backup_action
         .execute(&config, Some("configs"), false)
         .unwrap();
@@ -181,12 +170,8 @@ fn test_restore_fails_when_checksum_mismatched() {
     let config = env.build_sample_config();
     let storage = env.storage();
 
-    let backup_action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let backup_action =
+        BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     backup_action
         .execute(&config, Some("authentik"), false)
         .unwrap();

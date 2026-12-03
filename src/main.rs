@@ -1,7 +1,7 @@
 //! Point d'entrée exécutable de l'application CLI infra-manage.
 
-use std::process;
 use clap::Parser;
+use std::process;
 use tracing::{error, warn};
 
 use backup_cli::cli::args::Cli;
@@ -44,7 +44,10 @@ fn main() {
     init_logging(&log_level, log_file.as_deref());
 
     if let Some(error) = dotenv_error {
-        warn!("[LOG MAIN] Impossible de charger le fichier .env.backup : {}", error);
+        warn!(
+            "[LOG MAIN] Impossible de charger le fichier .env.backup : {}",
+            error
+        );
     }
 
     let executor = SystemCommandExecutor::new();

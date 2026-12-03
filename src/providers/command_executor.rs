@@ -83,10 +83,12 @@ impl CommandExecutor for SystemCommandExecutor {
             output_file, command, args
         );
 
-        let file = File::create(output_file).map_err(|e| DomainError::Storage(format!(
-            "Impossible de créer le fichier de sortie temporaire {:?} : {}",
-            output_file, e
-        )))?;
+        let file = File::create(output_file).map_err(|e| {
+            DomainError::Storage(format!(
+                "Impossible de créer le fichier de sortie temporaire {:?} : {}",
+                output_file, e
+            ))
+        })?;
 
         let mut cmd = Command::new(command);
         cmd.args(args);
@@ -150,10 +152,12 @@ impl CommandExecutor for SystemCommandExecutor {
             stdin_file, command, args
         );
 
-        let file = File::open(stdin_file).map_err(|e| DomainError::Storage(format!(
-            "Impossible d'ouvrir le fichier d'entrée {:?} : {}",
-            stdin_file, e
-        )))?;
+        let file = File::open(stdin_file).map_err(|e| {
+            DomainError::Storage(format!(
+                "Impossible d'ouvrir le fichier d'entrée {:?} : {}",
+                stdin_file, e
+            ))
+        })?;
 
         let mut cmd = Command::new(command);
         cmd.args(args);
@@ -301,10 +305,12 @@ impl CommandExecutor for MockCommandExecutor {
                 .collect(),
         });
 
-        let mut file = File::create(output_file).map_err(|e| DomainError::Storage(format!(
-            "Impossible d'écrire dans {:?} : {}",
-            output_file, e
-        )))?;
+        let mut file = File::create(output_file).map_err(|e| {
+            DomainError::Storage(format!(
+                "Impossible d'écrire dans {:?} : {}",
+                output_file, e
+            ))
+        })?;
 
         let default_content = b"PGDMP_MOCK_DUMP_DATA_VALID";
         let content_lock = self.file_generator_content.lock().unwrap();

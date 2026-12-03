@@ -1,15 +1,15 @@
 //! Adaptateur de stockage local et distant (manifeste, hash, rclone/S3).
 
+use chrono::{DateTime, Utc};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use chrono::{DateTime, Utc};
 use tracing::{debug, info, warn};
 
+use super::index_lock::{with_index_lock, INDEX_LOCK_FILENAME};
 use crate::core::abstract_traits::{CommandExecutor, StorageEngine};
 use crate::core::exceptions::{DomainError, DomainResult};
 use crate::core::model::{BackupMetadata, BackupStatus, CompressionAlgorithm, ProfileType};
-use super::index_lock::{with_index_lock, INDEX_LOCK_FILENAME};
 
 /// Nom conventionnel du fichier d'index des métadonnées de sauvegarde.
 pub const MANIFEST_FILENAME: &str = "manifest.json";
@@ -54,7 +54,9 @@ impl<'a> DiskStorageEngine<'a> {
     /// Reconstruit la liste des sauvegardes en analysant les fichiers du dossier.
     fn scan_directory(&self, base_dir: &Path) -> Vec<BackupMetadata> {
         let mut list = Vec::new();
-        let Ok(entries) = fs::read_dir(base_dir) else { return list };
+        let Ok(entries) = fs::read_dir(base_dir) else {
+            return list;
+        };
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             let file_name = path
@@ -200,19 +202,24 @@ impl<'a> StorageEngine for DiskStorageEngine<'a> {
         // Écriture du fichier compagnon .sha256 à côté de l'archive (standard Unix)
         let sha_path = PathBuf::from(format!("{}.sha256", metadata.file_path.display()));
         if let Some(file_name) = metadata.file_path.file_name() {
-            let content = format!("{}  {}\n", metadata.checksum_sha256, file_name.to_string_lossy());
+            let content = format!(
+                "{}  {}\n",
+                metadata.checksum_sha256,
+                file_name.to_string_lossy()
+            );
             let mut sha_file = File::create(&sha_path)?;
             sha_file.write_all(content.as_bytes())?;
-            debug!(
-                "[LOG STORAGE] Fichier d'empreinte généré : {:?}",
-                sha_path
-            );
+            debug!("[LOG STORAGE] Fichier d'empreinte généré : {:?}", sha_path);
         }
 
         Ok(())
     }
 
-    fn list_backups(&self, base_dir: &Path, profile: Option<&str>) -> DomainResult<Vec<BackupMetadata>> {
+    fn list_backups(
+        &self,
+        base_dir: &Path,
+        profile: Option<&str>,
+    ) -> DomainResult<Vec<BackupMetadata>> {
         if !base_dir.exists() {
             return Ok(Vec::new());
         }
@@ -324,7 +331,10 @@ impl<'a> StorageEngine for DiskStorageEngine<'a> {
                     timeout
                 )
             } else {
-                format!("Échec rclone (code {}) : {}", output.exit_code, output.stderr)
+                format!(
+                    "Échec rclone (code {}) : {}",
+                    output.exit_code, output.stderr
+                )
             };
             return Err(DomainError::Storage(err_msg));
         }
@@ -333,7 +343,11 @@ impl<'a> StorageEngine for DiskStorageEngine<'a> {
         Ok(())
     }
 
-    fn list_remote_files(&self, remote_dir: &str, extra_args: &[String]) -> DomainResult<Vec<String>> {
+    fn list_remote_files(
+        &self,
+        remote_dir: &str,
+        extra_args: &[String],
+    ) -> DomainResult<Vec<String>> {
         let mut args = vec!["lsf", remote_dir, "--files-only"];
         for extra in extra_args {
             args.push(extra.as_str());
@@ -387,7 +401,10 @@ impl<'a> StorageEngine for DiskStorageEngine<'a> {
     ) -> DomainResult<()> {
         fs::create_dir_all(local_dir)?;
         let local_str = local_dir.to_string_lossy().to_string();
-        info!("[LOG STORAGE] Téléchargement rclone du dossier '{}'", remote_dir);
+        info!(
+            "[LOG STORAGE] Téléchargement rclone du dossier '{}'",
+            remote_dir
+        );
 
         self.run_rclone_transfer("copy", remote_dir, &local_str, timeout, extra_args)?;
         self.run_rclone_check(remote_dir, &local_str, None, extra_args)
@@ -427,9 +444,16 @@ impl<'a> DiskStorageEngine<'a> {
         let output = self.executor.execute("timeout", &args, &[])?;
         if !output.success {
             let msg = if output.exit_code == 124 {
-                format!("Dépassement du plafond de durée ({}) lors du téléchargement rclone", timeout)
+                format!(
+                    "Dépassement du plafond de durée ({}) lors du téléchargement rclone",
+                    timeout
+                )
             } else {
-                format!("Échec du téléchargement rclone (code {}) : {}", output.exit_code, output.stderr.trim())
+                format!(
+                    "Échec du téléchargement rclone (code {}) : {}",
+                    output.exit_code,
+                    output.stderr.trim()
+                )
             };
             return Err(DomainError::Storage(msg));
         }

@@ -21,10 +21,7 @@ impl SchedulerAction {
 
         let mut lines = Vec::new();
         lines.push("# === infra-manage planificateur automatique ===".to_string());
-        lines.push(format!(
-            "# Fichier de configuration : {}",
-            cfg_str
-        ));
+        lines.push(format!("# Fichier de configuration : {}", cfg_str));
         lines.push(format!(
             "# Journal central : {:?}",
             config.settings.log_file

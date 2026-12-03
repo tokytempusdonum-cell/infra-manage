@@ -1,10 +1,10 @@
 //! Action de validation de configuration et de vérification d'intégrité des sauvegardes.
 
+use hex::ToHex;
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
-use hex::ToHex;
-use sha2::{Digest, Sha256};
 use tracing::{error, info};
 
 use crate::core::abstract_traits::StorageEngine;
@@ -118,10 +118,7 @@ impl<'a> VerifyBackupAction<'a> {
 
         // 2. Vérification des magic bytes
         let detected_format = Self::verify_magic_bytes(&metadata.file_path)?;
-        info!(
-            "[LOG ACTION] Format d'entête détecté : {}",
-            detected_format
-        );
+        info!("[LOG ACTION] Format d'entête détecté : {}", detected_format);
 
         // 3. Recalcul et comparaison de l'empreinte SHA-256
         let calculated_hash = Self::compute_sha256(&metadata.file_path)?;

@@ -1,7 +1,7 @@
 //! Définition des commandes, sous-commandes et arguments en ligne de commande.
 
-use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
 
 /// infra-manage : Outil moderne, robuste et modulaire de gestion des sauvegardes et restaurations.
 #[derive(Debug, Parser)]
@@ -276,7 +276,7 @@ pub struct NotifyCommandGroup {
 
 #[derive(Debug, Subcommand)]
 pub enum NotifySubcommands {
-    /// Envoie une notification de test via le webhook configuré.
+    /// Envoie une notification de test via les canaux configurés (Slack, email).
     Test {
         /// Message à envoyer.
         #[arg(short, long, default_value = "Test de notification infra-manage")]

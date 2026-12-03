@@ -1,8 +1,8 @@
 //! Adaptateur de verrouillage exclusif pour la protection contre la concurrence.
 
+use fs2::FileExt;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use fs2::FileExt;
 use tracing::{debug, error, info};
 
 use crate::core::abstract_traits::{LockGuard, LockService};
@@ -18,10 +18,7 @@ impl LockGuard for FileLockGuard {}
 
 impl Drop for FileLockGuard {
     fn drop(&mut self) {
-        debug!(
-            "[LOG LOCK] Libération du verrou sur {:?}",
-            self.lock_path
-        );
+        debug!("[LOG LOCK] Libération du verrou sur {:?}", self.lock_path);
         let _ = self._file.unlock();
     }
 }

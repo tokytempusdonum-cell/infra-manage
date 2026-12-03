@@ -1,8 +1,8 @@
 //! Adaptateur d'inspection et d'interaction avec l'écosystème Docker.
 
-use tracing::{debug, error, info};
 use crate::core::abstract_traits::CommandExecutor;
 use crate::core::exceptions::{DomainError, DomainResult};
+use tracing::{debug, error, info};
 
 /// Fournisseur d'opérations Docker sécurisées.
 pub struct DockerProvider<'a> {

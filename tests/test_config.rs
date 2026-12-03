@@ -144,10 +144,14 @@ fn test_restic_config_files_parsing_and_validation() {
         application: None,
     };
     env.write_config_yaml(&config);
-    let parsed = ValidateConfigAction::execute(&env.config_file).expect("config_files doit être accepté");
+    let parsed =
+        ValidateConfigAction::execute(&env.config_file).expect("config_files doit être accepté");
     let cf = parsed.profiles[2].source.config_files.as_ref().unwrap();
     assert!(cf.enabled);
-    assert!(cf.effective_patterns().iter().any(|p| p.contains("docker-compose")));
+    assert!(cf
+        .effective_patterns()
+        .iter()
+        .any(|p| p.contains("docker-compose")));
 }
 
 #[test]

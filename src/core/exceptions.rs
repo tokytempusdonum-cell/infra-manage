@@ -24,10 +24,7 @@ pub enum DomainError {
 
     /// Erreur levée en cas d'échec de vérification de l'intégrité (somme SHA-256 ou format de fichier).
     #[error("Échec de vérification d'intégrité pour '{resource}' : {message}")]
-    Integrity {
-        resource: String,
-        message: String,
-    },
+    Integrity { resource: String, message: String },
 
     /// Erreur liée au stockage local ou distant (création de dossier, rclone, snapshot).
     #[error("Erreur de stockage : {0}")]

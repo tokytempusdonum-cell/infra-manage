@@ -1,12 +1,12 @@
 //! Adaptateur pour la sauvegarde et la restauration de systèmes de fichiers (tar, gzip, zstd).
 
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use glob::Pattern;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
 use tar::{Archive, Builder};
 use tracing::{debug, info};
 use walkdir::WalkDir;
@@ -159,10 +159,7 @@ impl FilesystemProvider {
     ) -> DomainResult<()> {
         for src in sources {
             if !src.exists() {
-                debug!(
-                    "[LOG FILESYSTEM] Source ignorée (n'existe pas) : {:?}",
-                    src
-                );
+                debug!("[LOG FILESYSTEM] Source ignorée (n'existe pas) : {:?}", src);
                 continue;
             }
 
@@ -170,14 +167,12 @@ impl FilesystemProvider {
                 if !Self::is_excluded(src, patterns) {
                     let mut file = File::open(src)?;
                     let relative_path = src.strip_prefix("/").unwrap_or(src);
-                    builder
-                        .append_file(relative_path, &mut file)
-                        .map_err(|e| {
-                            DomainError::Storage(format!(
-                                "Échec d'ajout du fichier {:?} à l'archive : {}",
-                                src, e
-                            ))
-                        })?;
+                    builder.append_file(relative_path, &mut file).map_err(|e| {
+                        DomainError::Storage(format!(
+                            "Échec d'ajout du fichier {:?} à l'archive : {}",
+                            src, e
+                        ))
+                    })?;
                 }
             } else if src.is_dir() {
                 for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
@@ -281,7 +276,9 @@ impl FilesystemProvider {
     /// Vrai si le processus courant s'exécute avec les droits root (Linux).
     fn running_as_root() -> bool {
         use std::os::unix::fs::MetadataExt;
-        fs::metadata("/proc/self").map(|m| m.uid() == 0).unwrap_or(false)
+        fs::metadata("/proc/self")
+            .map(|m| m.uid() == 0)
+            .unwrap_or(false)
     }
 
     /// Dépaquette les entrées en appliquant le filtre partiel et la sécurité anti-zip-slip.
@@ -303,9 +300,7 @@ impl FilesystemProvider {
 
             let entry_path = entry
                 .path()
-                .map_err(|e| {
-                    DomainError::Storage(format!("Chemin d'entrée tar invalide : {}", e))
-                })?
+                .map_err(|e| DomainError::Storage(format!("Chemin d'entrée tar invalide : {}", e)))?
                 .to_path_buf();
 
             let path_str = entry_path.to_string_lossy().to_string();

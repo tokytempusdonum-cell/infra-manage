@@ -62,7 +62,8 @@ fn test_verify_action_detects_corrupted_hash() {
         created_at: chrono::Utc::now(),
         file_path: backup_file,
         file_size: 20,
-        checksum_sha256: "0000000000000000000000000000000000000000000000000000000000000000".to_string(), // Faux hash
+        checksum_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+            .to_string(), // Faux hash
         compression: CompressionAlgorithm::None,
         status: BackupStatus::Success,
         duration_seconds: 1.0,

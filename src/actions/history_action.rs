@@ -1,9 +1,9 @@
 //! Action d'enregistrement et de consultation de l'historique des opérations.
 
+use chrono::Utc;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
 use std::path::Path;
-use chrono::Utc;
 use tracing::debug;
 
 use crate::core::exceptions::DomainResult;

@@ -16,12 +16,7 @@ fn test_backup_postgres_nominal_flow() {
     let config = env.build_sample_config();
     let storage = env.storage();
 
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("authentik"), false)
@@ -46,7 +41,11 @@ fn test_backup_postgres_nominal_flow() {
     // Vérification des notifications
     let notifs = env.notifier.get_messages();
     assert_eq!(notifs.len(), 1);
-    assert!(notifs[0].contains("1/1 profil sauvegardé"), "message inattendu : {}", notifs[0]);
+    assert!(
+        notifs[0].contains("1/1 profil sauvegardé"),
+        "message inattendu : {}",
+        notifs[0]
+    );
     assert!(notifs[0].contains("Total : 1 · Réussies : 1 · Échecs : 0"));
 }
 
@@ -56,12 +55,7 @@ fn test_backup_mysql_nominal_flow() {
     let config = env.build_sample_config();
     let storage = env.storage();
 
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("ghost"), false)
@@ -83,12 +77,7 @@ fn test_backup_filesystem_nominal_flow() {
     config.profiles[2].source.paths = Some(vec![src_dir]);
 
     let storage = env.storage();
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("configs"), false)
@@ -113,15 +102,13 @@ fn test_backup_aborts_when_docker_container_stopped() {
     env.executor
         .set_container_running("authentik-postgresql-1", false);
 
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let result = action.execute(&config, Some("authentik"), false);
-    assert!(result.is_err(), "La sauvegarde aurait dû échouer car le conteneur est arrêté");
+    assert!(
+        result.is_err(),
+        "La sauvegarde aurait dû échouer car le conteneur est arrêté"
+    );
 
     // Aucune archive valide ne doit être créée
     let backups = storage
@@ -140,12 +127,7 @@ fn test_backup_pre_and_post_commands_executed() {
     config.profiles[0].source.pre_commands = Some(vec![format!("touch {}", marker_str)]);
 
     let storage = env.storage();
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("authentik"), false)
@@ -177,12 +159,7 @@ fn test_single_file_upload_does_not_receive_rclone_filters() {
     });
 
     let storage = env.storage();
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     action
         .execute(&config, Some("authentik"), false)
@@ -195,12 +172,18 @@ fn test_single_file_upload_does_not_receive_rclone_filters() {
         .expect("aucun envoi rclone copyto enregistré");
 
     assert!(
-        !upload.args.iter().any(|a| a == "--exclude" || a == "/locks/**"),
+        !upload
+            .args
+            .iter()
+            .any(|a| a == "--exclude" || a == "/locks/**"),
         "un filtre rclone a été transmis au copyto : {:?}",
         upload.args
     );
     assert!(
-        upload.args.windows(2).any(|w| w[0] == "--config" && w[1] == "/root/.config/rclone/rclone.conf"),
+        upload
+            .args
+            .windows(2)
+            .any(|w| w[0] == "--config" && w[1] == "/root/.config/rclone/rclone.conf"),
         "--config manquant dans : {:?}",
         upload.args
     );
@@ -212,12 +195,7 @@ fn test_backup_dry_run_does_not_create_files() {
     let config = env.build_sample_config();
     let storage = env.storage();
 
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("authentik"), true)
@@ -227,7 +205,11 @@ fn test_backup_dry_run_does_not_create_files() {
     let backups = storage
         .list_backups(&env.backup_dir, Some("authentik"))
         .unwrap();
-    assert_eq!(backups.len(), 0, "Aucun fichier ne doit être créé en mode simulation (dry-run)");
+    assert_eq!(
+        backups.len(),
+        0,
+        "Aucun fichier ne doit être créé en mode simulation (dry-run)"
+    );
 }
 
 #[test]
@@ -261,7 +243,13 @@ fn test_restic_backup_discovers_config_files() {
         schedule: None,
         source: SourceConfig {
             paths: Some(vec![base_path.clone()]),
-            restic_repository: Some(env.temp_dir.path().join("repo").to_string_lossy().to_string()),
+            restic_repository: Some(
+                env.temp_dir
+                    .path()
+                    .join("repo")
+                    .to_string_lossy()
+                    .to_string(),
+            ),
             restic_password_file: Some(env.temp_dir.path().join("restic.pwd")),
             config_files: Some(ConfigFilesConfig {
                 enabled: true,
@@ -282,12 +270,7 @@ fn test_restic_backup_discovers_config_files() {
     }];
 
     let storage = env.storage();
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     let count = action
         .execute(&config, Some("configs"), false)
@@ -301,12 +284,37 @@ fn test_restic_backup_discovers_config_files() {
         .expect("appel restic backup attendu");
 
     let args = &backup_call.args;
-    assert!(args.iter().any(|a| a.ends_with("docker-compose.yml")), "docker-compose.yml manquant: {:?}", args);
-    assert!(args.iter().any(|a| a.ends_with("/.env") || a == ".env" || a.ends_with("myapp/.env")), ".env manquant: {:?}", args);
-    assert!(args.iter().any(|a| a.ends_with("app.config")), "app.config manquant: {:?}", args);
-    assert!(args.iter().any(|a| a.ends_with("settings.yaml")), "settings.yaml manquant: {:?}", args);
-    assert!(!args.iter().any(|a| a.ends_with("data.bin")), "data.bin ne doit pas être sauvegardé: {:?}", args);
-    assert!(!args.iter().any(|a| a.ends_with("ignored.yml")), "ignored.yml exclu ne doit pas être sauvegardé: {:?}", args);
+    assert!(
+        args.iter().any(|a| a.ends_with("docker-compose.yml")),
+        "docker-compose.yml manquant: {:?}",
+        args
+    );
+    assert!(
+        args.iter()
+            .any(|a| a.ends_with("/.env") || a == ".env" || a.ends_with("myapp/.env")),
+        ".env manquant: {:?}",
+        args
+    );
+    assert!(
+        args.iter().any(|a| a.ends_with("app.config")),
+        "app.config manquant: {:?}",
+        args
+    );
+    assert!(
+        args.iter().any(|a| a.ends_with("settings.yaml")),
+        "settings.yaml manquant: {:?}",
+        args
+    );
+    assert!(
+        !args.iter().any(|a| a.ends_with("data.bin")),
+        "data.bin ne doit pas être sauvegardé: {:?}",
+        args
+    );
+    assert!(
+        !args.iter().any(|a| a.ends_with("ignored.yml")),
+        "ignored.yml exclu ne doit pas être sauvegardé: {:?}",
+        args
+    );
 }
 
 fn remote_storage() -> RemoteStorageConfig {
@@ -326,16 +334,21 @@ fn test_remote_upload_failure_marks_profile_failed_and_keeps_local_file() {
     let env = TestEnvironment::new();
     let mut config = env.build_sample_config();
     config.settings.storage = Some(remote_storage());
-    env.executor.set_command_response("timeout", backup_cli::core::abstract_traits::ExecutionOutput {
-        stdout: String::new(),
-        stderr: "Failed to copy: AccessDenied".into(),
-        exit_code: 1,
-        success: false,
-    });
+    env.executor.set_command_response(
+        "timeout",
+        backup_cli::core::abstract_traits::ExecutionOutput {
+            stdout: String::new(),
+            stderr: "Failed to copy: AccessDenied".into(),
+            exit_code: 1,
+            success: false,
+        },
+    );
     let storage = env.storage();
     let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
-    let err = action.execute(&config, Some("authentik"), false).expect_err("le profil doit échouer");
+    let err = action
+        .execute(&config, Some("authentik"), false)
+        .expect_err("le profil doit échouer");
     assert!(err.to_string().contains("1 échec"), "{}", err);
 
     let notifs = env.notifier.get_messages();
@@ -343,7 +356,9 @@ fn test_remote_upload_failure_marks_profile_failed_and_keeps_local_file() {
     assert!(notifs[0].contains("envoi vers"), "{}", notifs[0]);
 
     // L'archive locale reste disponible.
-    let backups = storage.list_backups(&env.backup_dir, Some("authentik")).unwrap();
+    let backups = storage
+        .list_backups(&env.backup_dir, Some("authentik"))
+        .unwrap();
     assert_eq!(backups.len(), 1);
     assert!(backups[0].file_path.exists());
 }
@@ -352,22 +367,46 @@ fn test_remote_upload_failure_marks_profile_failed_and_keeps_local_file() {
 fn test_post_commands_run_even_when_backup_fails() {
     let env = TestEnvironment::new();
     let mut config = env.build_sample_config();
-    let p = config.profiles.iter_mut().find(|p| p.name == "authentik").unwrap();
+    let p = config
+        .profiles
+        .iter_mut()
+        .find(|p| p.name == "authentik")
+        .unwrap();
     p.source.pre_commands = Some(vec!["systemctl stop app".into()]);
     p.source.post_commands = Some(vec!["systemctl start app".into()]);
-    let container = p.source.container_name.clone().expect("conteneur dans le profil exemple");
+    let container = p
+        .source
+        .container_name
+        .clone()
+        .expect("conteneur dans le profil exemple");
     env.executor.set_container_running(&container, false); // le dump échoue
 
     let storage = env.storage();
     let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
     assert!(action.execute(&config, Some("authentik"), false).is_err());
 
-    let sh: Vec<String> = env.executor.get_calls().into_iter()
-        .filter(|c| c.command == "sh").map(|c| c.args[1].clone()).collect();
-    assert_eq!(sh, vec!["systemctl stop app".to_string(), "systemctl start app".to_string()]);
+    let sh: Vec<String> = env
+        .executor
+        .get_calls()
+        .into_iter()
+        .filter(|c| c.command == "sh")
+        .map(|c| c.args[1].clone())
+        .collect();
+    assert_eq!(
+        sh,
+        vec![
+            "systemctl stop app".to_string(),
+            "systemctl start app".to_string()
+        ]
+    );
 }
 
-fn restic_profile(repo: &str, path: Option<std::path::PathBuf>, src_path: std::path::PathBuf, pwd: std::path::PathBuf) -> BackupProfile {
+fn restic_profile(
+    repo: &str,
+    path: Option<std::path::PathBuf>,
+    src_path: std::path::PathBuf,
+    pwd: std::path::PathBuf,
+) -> BackupProfile {
     BackupProfile {
         name: "configs".to_string(),
         enabled: true,
@@ -398,14 +437,26 @@ fn test_restic_sync_sends_the_repository_not_the_dumps_directory() {
     let src = env.temp_dir.path().join("etc-config");
     std::fs::create_dir_all(&src).unwrap();
     let repo = env.temp_dir.path().join("backup-configuration");
-    config.profiles = vec![restic_profile(&repo.to_string_lossy(), None, src, env.temp_dir.path().join("pwd"))];
-    config.validate().expect("restic_repository absolu : config valide");
+    config.profiles = vec![restic_profile(
+        &repo.to_string_lossy(),
+        None,
+        src,
+        env.temp_dir.path().join("pwd"),
+    )];
+    config
+        .validate()
+        .expect("restic_repository absolu : config valide");
 
     let storage = env.storage();
     let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
-    action.execute(&config, Some("configs"), false).expect("sauvegarde restic");
+    action
+        .execute(&config, Some("configs"), false)
+        .expect("sauvegarde restic");
 
-    let sync = env.executor.get_calls().into_iter()
+    let sync = env
+        .executor
+        .get_calls()
+        .into_iter()
         .find(|c| c.command == "timeout" && c.args.iter().any(|a| a == "sync"))
         .expect("rclone sync attendu");
     let i = sync.args.iter().position(|a| a == "sync").unwrap();
@@ -419,8 +470,15 @@ fn test_restic_remote_without_local_repository_is_rejected() {
     let mut config = env.build_sample_config();
     let src = env.temp_dir.path().join("etc-config");
     std::fs::create_dir_all(&src).unwrap();
-    config.profiles = vec![restic_profile("s3:https://s3.example/bucket", None, src, env.temp_dir.path().join("pwd"))];
-    let err = config.validate().expect_err("dépôt distant + remote sans destination.path");
+    config.profiles = vec![restic_profile(
+        "s3:https://s3.example/bucket",
+        None,
+        src,
+        env.temp_dir.path().join("pwd"),
+    )];
+    let err = config
+        .validate()
+        .expect_err("dépôt distant + remote sans destination.path");
     assert!(err.to_string().contains("dépôt local"), "{}", err);
 }
 
@@ -440,12 +498,7 @@ fn test_backup_name_includes_dbms_version_tag() {
         },
     );
 
-    let action = BackupAction::new(
-        &env.executor,
-        &storage,
-        &env.lock_service,
-        &env.notifier,
-    );
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
 
     action
         .execute(&config, Some("authentik"), false)
@@ -455,11 +508,7 @@ fn test_backup_name_includes_dbms_version_tag() {
         .list_backups(&env.backup_dir, Some("authentik"))
         .expect("Échec listing");
     assert_eq!(backups.len(), 1);
-    let file_name = backups[0]
-        .file_path
-        .file_name()
-        .unwrap()
-        .to_string_lossy();
+    let file_name = backups[0].file_path.file_name().unwrap().to_string_lossy();
     assert!(
         file_name.contains("_postgres-16.3_backup."),
         "nom de fichier inattendu : {}",

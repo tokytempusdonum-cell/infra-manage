@@ -117,9 +117,15 @@ impl ServerRestoreReport {
     pub fn render(&self) -> String {
         let mut out = String::new();
         let title = if self.dry_run {
-            format!("Simulation de restauration depuis le serveur '{}' (rien n'est modifié)", self.server)
+            format!(
+                "Simulation de restauration depuis le serveur '{}' (rien n'est modifié)",
+                self.server
+            )
         } else {
-            format!("Restauration depuis le serveur '{}' vers cette machine", self.server)
+            format!(
+                "Restauration depuis le serveur '{}' vers cette machine",
+                self.server
+            )
         };
         out.push_str(&title);
         out.push('\n');
@@ -171,13 +177,25 @@ pub struct ServerListing {
 impl ServerListing {
     /// Texte lisible du listing.
     pub fn render(&self) -> String {
-        let mut out = format!("Sauvegardes disponibles pour le serveur '{}'\n", self.server);
+        let mut out = format!(
+            "Sauvegardes disponibles pour le serveur '{}'\n",
+            self.server
+        );
         for (app, items) in &self.applications {
             out.push_str(&format!("\n{}\n", app));
             for it in items {
                 match &it.latest {
-                    Some(f) => out.push_str(&format!("  ✅ {} ({}) — dernière : {}\n", it.profile, it.profile_type.label(), f)),
-                    None => out.push_str(&format!("  ❌ {} ({}) — aucune sauvegarde trouvée\n", it.profile, it.profile_type.label())),
+                    Some(f) => out.push_str(&format!(
+                        "  ✅ {} ({}) — dernière : {}\n",
+                        it.profile,
+                        it.profile_type.label(),
+                        f
+                    )),
+                    None => out.push_str(&format!(
+                        "  ❌ {} ({}) — aucune sauvegarde trouvée\n",
+                        it.profile,
+                        it.profile_type.label()
+                    )),
                 }
             }
         }
@@ -258,11 +276,19 @@ fn artifact_backup_extension(rest_after_profile: &str) -> Option<&str> {
 }
 
 /// Dernier artefact d'un profil parmi `files`, éventuellement antérieur à `before`.
-fn pick_latest(files: &[String], profile: &BackupProfile, before: Option<DateTime<Utc>>) -> Option<String> {
+fn pick_latest(
+    files: &[String],
+    profile: &BackupProfile,
+    before: Option<DateTime<Utc>>,
+) -> Option<String> {
     files
         .iter()
         .filter_map(|f| artifact_timestamp(f, profile).map(|ts| (ts, f)))
-        .filter(|(ts, _)| before.map(|b| Utc.from_utc_datetime(ts) <= b).unwrap_or(true))
+        .filter(|(ts, _)| {
+            before
+                .map(|b| Utc.from_utc_datetime(ts) <= b)
+                .unwrap_or(true)
+        })
         .max_by_key(|(ts, _)| *ts)
         .map(|(_, f)| f.clone())
 }
@@ -270,7 +296,9 @@ fn pick_latest(files: &[String], profile: &BackupProfile, before: Option<DateTim
 /// Vrai si le chemin existe et n'est pas un dossier vide.
 fn exists_non_empty(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(m) if m.is_dir() => fs::read_dir(path).map(|mut d| d.next().is_some()).unwrap_or(false),
+        Ok(m) if m.is_dir() => fs::read_dir(path)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false),
         Ok(_) => true,
         Err(_) => false,
     }
@@ -325,7 +353,12 @@ impl<'a> ServerRestoreAction<'a> {
     }
 
     /// Dossier distant d'un profil, transposé vers le serveur demandé.
-    fn remote_dir_for(&self, config: &AppConfig, profile: &BackupProfile, server: &str) -> DomainResult<String> {
+    fn remote_dir_for(
+        &self,
+        config: &AppConfig,
+        profile: &BackupProfile,
+        server: &str,
+    ) -> DomainResult<String> {
         let remote = profile.destination.remote.clone().or_else(|| {
             let storage = config.settings.storage.as_ref()?;
             if profile.profile_type == ProfileType::Restic {
@@ -384,7 +417,11 @@ impl<'a> ServerRestoreAction<'a> {
     }
 
     /// Exécute la restauration demandée et retourne le bilan détaillé.
-    pub fn execute(&self, config: &AppConfig, opts: &ServerRestoreOptions) -> DomainResult<ServerRestoreReport> {
+    pub fn execute(
+        &self,
+        config: &AppConfig,
+        opts: &ServerRestoreOptions,
+    ) -> DomainResult<ServerRestoreReport> {
         let cfg = self.storage_cfg(config)?;
         let extra = cfg.rclone_args();
         config.current_server_name().ok_or_else(|| {
@@ -400,11 +437,15 @@ impl<'a> ServerRestoreAction<'a> {
             .filter(|s| !s.is_empty())
             .collect();
         if requested.is_empty() {
-            return Err(DomainError::Config("Aucune application indiquée (--application <nom|all>)".to_string()));
+            return Err(DomainError::Config(
+                "Aucune application indiquée (--application <nom|all>)".to_string(),
+            ));
         }
         let all = requested.iter().any(|a| a.eq_ignore_ascii_case("all"));
         if all && requested.len() > 1 {
-            return Err(DomainError::Config("'all' ne se combine pas avec d'autres applications".to_string()));
+            return Err(DomainError::Config(
+                "'all' ne se combine pas avec d'autres applications".to_string(),
+            ));
         }
         if opts.include_system && !all {
             return Err(DomainError::Config(
@@ -445,7 +486,10 @@ impl<'a> ServerRestoreAction<'a> {
             .join(format!(".restore-{}", opts.server));
 
         // Helper: résolution insensible à la casse vers le nom canonique (connu ou découvert)
-        let canonical = |name: &str, known: &std::collections::BTreeMap<String, Vec<&BackupProfile>>, discovered: &[String]| -> String {
+        let canonical = |name: &str,
+                         known: &std::collections::BTreeMap<String, Vec<&BackupProfile>>,
+                         discovered: &[String]|
+         -> String {
             if let Some(k) = known.keys().find(|k| k.eq_ignore_ascii_case(name)) {
                 return k.clone();
             }
@@ -460,18 +504,34 @@ impl<'a> ServerRestoreAction<'a> {
         let mut names: BTreeSet<String> = if all {
             known.keys().cloned().collect()
         } else {
-            requested.iter().map(|r| canonical(r, &known, &[])).collect()
+            requested
+                .iter()
+                .map(|r| canonical(r, &known, &[]))
+                .collect()
         };
 
         if config.config_profiles().is_empty() {
-            report.push("(configuration)", "dépôt restic", StepStatus::Skipped,
-                "aucun profil restic : la configuration (compose, .env) n'est pas restaurée");
+            report.push(
+                "(configuration)",
+                "dépôt restic",
+                StepStatus::Skipped,
+                "aucun profil restic : la configuration (compose, .env) n'est pas restaurée",
+            );
         } else if opts.dry_run {
             for rp in config.config_profiles() {
                 match self.remote_dir_for(config, rp, &opts.server) {
-                    Ok(dir) => report.push("(configuration)", &format!("dépôt restic '{}'", rp.name), StepStatus::Planned,
-                        format!("téléchargement de {} puis restic restore", dir)),
-                    Err(e) => report.push("(configuration)", &format!("dépôt restic '{}'", rp.name), StepStatus::Failed, e.to_string()),
+                    Ok(dir) => report.push(
+                        "(configuration)",
+                        &format!("dépôt restic '{}'", rp.name),
+                        StepStatus::Planned,
+                        format!("téléchargement de {} puis restic restore", dir),
+                    ),
+                    Err(e) => report.push(
+                        "(configuration)",
+                        &format!("dépôt restic '{}'", rp.name),
+                        StepStatus::Failed,
+                        e.to_string(),
+                    ),
                 }
             }
         } else {
@@ -495,7 +555,9 @@ impl<'a> ServerRestoreAction<'a> {
                         }
                         config_sources.push(src);
                     }
-                    Err(e) => report.push("(configuration)", &label, StepStatus::Failed, e.to_string()),
+                    Err(e) => {
+                        report.push("(configuration)", &label, StepStatus::Failed, e.to_string())
+                    }
                 }
             }
         }
@@ -524,7 +586,11 @@ impl<'a> ServerRestoreAction<'a> {
                 continue;
             }
             let mut present: Vec<PathBuf> = Vec::new();
-            let app_dir = resolve_app_dir(&apps_root, &app_canonical, discovered_name.map(|d| d.as_str()));
+            let app_dir = resolve_app_dir(
+                &apps_root,
+                &app_canonical,
+                discovered_name.map(|d| d.as_str()),
+            );
             if exists_non_empty(&app_dir) {
                 present.push(app_dir);
             }
@@ -543,13 +609,24 @@ impl<'a> ServerRestoreAction<'a> {
             }
             if !present.is_empty() && !opts.force && !opts.dry_run {
                 let list: Vec<String> = present.iter().map(|p| p.display().to_string()).collect();
-                report.push(&app_canonical, "protection", StepStatus::Failed,
-                    format!("déjà présente sur cette machine ({}) : ajouter --force pour écraser", list.join(", ")));
+                report.push(
+                    &app_canonical,
+                    "protection",
+                    StepStatus::Failed,
+                    format!(
+                        "déjà présente sur cette machine ({}) : ajouter --force pour écraser",
+                        list.join(", ")
+                    ),
+                );
                 continue;
             }
             if !present.is_empty() && opts.dry_run && !opts.force {
-                report.push(&app_canonical, "protection", StepStatus::Planned,
-                    "déjà présente sur cette machine : --force serait nécessaire pour l'écraser");
+                report.push(
+                    &app_canonical,
+                    "protection",
+                    StepStatus::Planned,
+                    "déjà présente sur cette machine : --force serait nécessaire pour l'écraser",
+                );
             }
             approved.push(app_canonical);
         }
@@ -564,7 +641,11 @@ impl<'a> ServerRestoreAction<'a> {
                     .iter()
                     .filter(|a| src.discovered.iter().any(|d| d.eq_ignore_ascii_case(a)))
                     .map(|a| {
-                        let dir_name = src.discovered.iter().find(|d| d.eq_ignore_ascii_case(a)).unwrap_or(a);
+                        let dir_name = src
+                            .discovered
+                            .iter()
+                            .find(|d| d.eq_ignore_ascii_case(a))
+                            .unwrap_or(a);
                         apps_root.join(dir_name).display().to_string()
                     })
                     .collect()
@@ -573,13 +654,25 @@ impl<'a> ServerRestoreAction<'a> {
                 continue;
             }
             let provider = ResticProvider::new(self.executor);
-            let res = provider.restore_filtered(&src.profile, &src.snapshot, Path::new("/"), &includes);
-            let scope = if opts.include_system { "snapshot complet".to_string() } else { includes.join(", ") };
+            let res =
+                provider.restore_filtered(&src.profile, &src.snapshot, Path::new("/"), &includes);
+            let scope = if opts.include_system {
+                "snapshot complet".to_string()
+            } else {
+                includes.join(", ")
+            };
             match res {
                 Ok(()) => {
                     for app in &approved {
-                        if opts.include_system || src.discovered.iter().any(|d| d.eq_ignore_ascii_case(app)) {
-                            report.push(app, &label, StepStatus::Done, format!("snapshot {} restauré ({})", short(&src.snapshot), scope));
+                        if opts.include_system
+                            || src.discovered.iter().any(|d| d.eq_ignore_ascii_case(app))
+                        {
+                            report.push(
+                                app,
+                                &label,
+                                StepStatus::Done,
+                                format!("snapshot {} restauré ({})", short(&src.snapshot), scope),
+                            );
                         }
                     }
                 }
@@ -605,11 +698,27 @@ impl<'a> ServerRestoreAction<'a> {
                     format!("aucun profil pour '{}' dans la configuration utilisée : seule la configuration (compose, .env) est restaurée", app));
             }
 
-            for p in profiles.iter().filter(|p| p.profile_type == ProfileType::Filesystem) {
-                self.restore_uploads(config, p, app, opts, &work_dir, cfg, &extra, &mut remote_cache, &mut report);
+            for p in profiles
+                .iter()
+                .filter(|p| p.profile_type == ProfileType::Filesystem)
+            {
+                self.restore_uploads(
+                    config,
+                    p,
+                    app,
+                    opts,
+                    &work_dir,
+                    cfg,
+                    &extra,
+                    &mut remote_cache,
+                    &mut report,
+                );
             }
 
-            let dbs: Vec<&&BackupProfile> = profiles.iter().filter(|p| is_database(p.profile_type)).collect();
+            let dbs: Vec<&&BackupProfile> = profiles
+                .iter()
+                .filter(|p| is_database(p.profile_type))
+                .collect();
             if opts.start {
                 let discovered = config_sources
                     .iter()
@@ -620,15 +729,32 @@ impl<'a> ServerRestoreAction<'a> {
                 self.start_application(app, &dir, &dbs, opts, &mut report);
             }
             for p in dbs {
-                self.restore_database(config, p, app, opts, &work_dir, cfg, &extra, &mut remote_cache, &mut report);
+                self.restore_database(
+                    config,
+                    p,
+                    app,
+                    opts,
+                    &work_dir,
+                    cfg,
+                    &extra,
+                    &mut remote_cache,
+                    &mut report,
+                );
             }
         }
 
         // 5. Historique et nettoyage.
         if !opts.dry_run {
-            let apps_with_steps: BTreeSet<&str> = report.steps.iter().map(|s| s.application.as_str()).collect();
+            let apps_with_steps: BTreeSet<&str> = report
+                .steps
+                .iter()
+                .map(|s| s.application.as_str())
+                .collect();
             for app in apps_with_steps {
-                let failed = report.steps.iter().any(|s| s.application == app && s.status == StepStatus::Failed);
+                let failed = report
+                    .steps
+                    .iter()
+                    .any(|s| s.application == app && s.status == StepStatus::Failed);
                 let _ = HistoryAction::record(
                     &config.settings.backup_directory,
                     "restore-server",
@@ -672,7 +798,11 @@ impl<'a> ServerRestoreAction<'a> {
             .into_iter()
             .filter_map(|p| p.rsplit('/').next().map(|s| s.to_string()))
             .collect();
-        Ok(ConfigSource { profile, snapshot, discovered })
+        Ok(ConfigSource {
+            profile,
+            snapshot,
+            discovered,
+        })
     }
 
     /// Dossier distant et liste des fichiers (mise en cache) pour un profil.
@@ -709,21 +839,41 @@ impl<'a> ServerRestoreAction<'a> {
         let result: DomainResult<(String, usize)> = (|| {
             let (dir, files) = self.remote_files(config, profile, &opts.server, extra, cache)?;
             let file = pick_latest(&files, profile, opts.before).ok_or_else(|| {
-                DomainError::Storage(format!("aucune archive de '{}' trouvée dans {}", profile.name, dir))
+                DomainError::Storage(format!(
+                    "aucune archive de '{}' trouvée dans {}",
+                    profile.name, dir
+                ))
             })?;
             if opts.dry_run {
                 return Ok((file, 0));
             }
             // Téléchargement d'un fichier unique (`copyto`) : pas de filtres rclone.
-            let local = self.storage.download_file(&dir, &file, &work_dir.join(&profile.name), &cfg.upload_max_duration, &cfg.rclone_base_args())?;
+            let local = self.storage.download_file(
+                &dir,
+                &file,
+                &work_dir.join(&profile.name),
+                &cfg.upload_max_duration,
+                &cfg.rclone_base_args(),
+            )?;
             let algo = detect_compression(&local)?;
             // Les chemins sont stockés absolus (sans « / » initial) : extraction à la racine.
-            let count = FilesystemProvider::new().extract_archive(&local, Path::new("/"), algo, None)?;
+            let count =
+                FilesystemProvider::new().extract_archive(&local, Path::new("/"), algo, None)?;
             Ok((file, count))
         })();
         match result {
-            Ok((file, _)) if opts.dry_run => report.push(app, &label, StepStatus::Planned, format!("restaurerait {}", file)),
-            Ok((file, count)) => report.push(app, &label, StepStatus::Done, format!("{} ({} élément(s))", file, count)),
+            Ok((file, _)) if opts.dry_run => report.push(
+                app,
+                &label,
+                StepStatus::Planned,
+                format!("restaurerait {}", file),
+            ),
+            Ok((file, count)) => report.push(
+                app,
+                &label,
+                StepStatus::Done,
+                format!("{} ({} élément(s))", file, count),
+            ),
             Err(e) => report.push(app, &label, StepStatus::Failed, e.to_string()),
         }
     }
@@ -738,14 +888,24 @@ impl<'a> ServerRestoreAction<'a> {
     ) {
         let label = "démarrage (docker compose up -d)";
         if opts.dry_run {
-            report.push(app, label, StepStatus::Planned, format!("docker compose --project-directory {} up -d", dir.display()));
+            report.push(
+                app,
+                label,
+                StepStatus::Planned,
+                format!("docker compose --project-directory {} up -d", dir.display()),
+            );
             return;
         }
         let dir_str = dir.to_string_lossy().to_string();
-        let compose_file = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
-            .iter()
-            .map(|f| dir.join(f))
-            .find(|p| p.exists());
+        let compose_file = [
+            "docker-compose.yml",
+            "docker-compose.yaml",
+            "compose.yml",
+            "compose.yaml",
+        ]
+        .iter()
+        .map(|f| dir.join(f))
+        .find(|p| p.exists());
         let mut compose_args: Vec<String> = vec!["compose".to_string()];
         if let Some(file) = &compose_file {
             compose_args.push("-f".to_string());
@@ -785,13 +945,20 @@ impl<'a> ServerRestoreAction<'a> {
     fn wait_for_container(&self, container: &str) {
         let mut waited = 0;
         while waited < CONTAINER_WAIT_SECS {
-            if self.executor.is_container_running(container).unwrap_or(false) {
+            if self
+                .executor
+                .is_container_running(container)
+                .unwrap_or(false)
+            {
                 return;
             }
             thread::sleep(Duration::from_secs(2));
             waited += 2;
         }
-        warn!("[LOG RESTORE] Le conteneur '{}' n'a pas démarré après {} s", container, CONTAINER_WAIT_SECS);
+        warn!(
+            "[LOG RESTORE] Le conteneur '{}' n'a pas démarré après {} s",
+            container, CONTAINER_WAIT_SECS
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -812,7 +979,10 @@ impl<'a> ServerRestoreAction<'a> {
         let result: DomainResult<String> = (|| {
             let (dir, files) = self.remote_files(config, profile, &opts.server, extra, cache)?;
             let file = pick_latest(&files, profile, opts.before).ok_or_else(|| {
-                DomainError::Storage(format!("aucune sauvegarde de '{}' trouvée dans {}", profile.name, dir))
+                DomainError::Storage(format!(
+                    "aucune sauvegarde de '{}' trouvée dans {}",
+                    profile.name, dir
+                ))
             })?;
             if opts.dry_run {
                 return Ok(file);
@@ -830,7 +1000,13 @@ impl<'a> ServerRestoreAction<'a> {
             }
 
             // Téléchargement d'un fichier unique (`copyto`) : pas de filtres rclone.
-            let local = self.storage.download_file(&dir, &file, &work_dir.join(&profile.name), &cfg.upload_max_duration, &cfg.rclone_base_args())?;
+            let local = self.storage.download_file(
+                &dir,
+                &file,
+                &work_dir.join(&profile.name),
+                &cfg.upload_max_duration,
+                &cfg.rclone_base_args(),
+            )?;
             let db = DatabaseProvider::new(self.executor);
             match profile.profile_type {
                 ProfileType::Postgres => db.restore_postgres(profile, &local, None)?,
@@ -842,9 +1018,17 @@ impl<'a> ServerRestoreAction<'a> {
             Ok(file)
         })();
         match result {
-            Ok(file) if opts.dry_run => report.push(app, &label, StepStatus::Planned, format!("restaurerait {}", file)),
+            Ok(file) if opts.dry_run => report.push(
+                app,
+                &label,
+                StepStatus::Planned,
+                format!("restaurerait {}", file),
+            ),
             Ok(file) => {
-                info!("[LOG RESTORE] Base '{}' restaurée depuis {}", profile.name, file);
+                info!(
+                    "[LOG RESTORE] Base '{}' restaurée depuis {}",
+                    profile.name, file
+                );
                 let verify = self.verify_database_restore(profile);
                 let detail = match verify {
                     Some(v) if !v.trim().is_empty() => format!("{}\n{}", file, v),
@@ -887,8 +1071,14 @@ impl<'a> ServerRestoreAction<'a> {
     ///
     /// Si l'outil de sonde est absent de l'image (code 126/127), l'attente est abandonnée avec
     /// un avertissement et la restauration est tentée quand même.
-    fn wait_for_database_ready(&self, profile: &BackupProfile, container: &str) -> DomainResult<()> {
-        let Some(probe) = Self::readiness_probe(profile) else { return Ok(()) };
+    fn wait_for_database_ready(
+        &self,
+        profile: &BackupProfile,
+        container: &str,
+    ) -> DomainResult<()> {
+        let Some(probe) = Self::readiness_probe(profile) else {
+            return Ok(());
+        };
         let args = ["exec", container, "sh", "-c", probe.as_str()];
         let start = std::time::Instant::now();
         let mut announced = false;
@@ -896,7 +1086,11 @@ impl<'a> ServerRestoreAction<'a> {
             let out = self.executor.execute("docker", &args, &[])?;
             if out.success {
                 if announced {
-                    info!("[LOG RESTORE] Base du conteneur '{}' prête après {} s", container, start.elapsed().as_secs());
+                    info!(
+                        "[LOG RESTORE] Base du conteneur '{}' prête après {} s",
+                        container,
+                        start.elapsed().as_secs()
+                    );
                 }
                 return Ok(());
             }
@@ -932,77 +1126,108 @@ impl<'a> ServerRestoreAction<'a> {
     fn verify_database_restore(&self, profile: &BackupProfile) -> Option<String> {
         let src = &profile.source;
         let container = src.container_name.as_deref()?;
-        let user = src.username.as_deref().unwrap_or(match profile.profile_type {
-            ProfileType::Postgres => "postgres",
-            ProfileType::Mysql | ProfileType::Mariadb => "root",
-            ProfileType::Mongo => "admin",
-            _ => return None,
-        });
+        let user = src
+            .username
+            .as_deref()
+            .unwrap_or(match profile.profile_type {
+                ProfileType::Postgres => "postgres",
+                ProfileType::Mysql | ProfileType::Mariadb => "root",
+                ProfileType::Mongo => "admin",
+                _ => return None,
+            });
         // Mêmes bases par défaut que DatabaseProvider::restore_* : on vérifie la base restaurée.
-        let db = src.database.as_deref().unwrap_or(match profile.profile_type {
-            ProfileType::Postgres => "postgres",
-            ProfileType::Mysql | ProfileType::Mariadb => "mysql",
-            _ => "admin",
-        });
+        let db = src
+            .database
+            .as_deref()
+            .unwrap_or(match profile.profile_type {
+                ProfileType::Postgres => "postgres",
+                ProfileType::Mysql | ProfileType::Mariadb => "mysql",
+                _ => "admin",
+            });
 
-        let (cmd, args, envs): (&str, Vec<String>, Vec<(String, String)>) = match profile.profile_type {
-            ProfileType::Postgres => (
-                "docker",
-                vec![
-                    "exec".into(), "-i".into(),
-                    "-e".into(), "PGPASSWORD".into(),
-                    container.into(),
-                    "psql".into(), "-U".into(), user.into(), "-d".into(), db.into(),
-                    "-c".into(), "\\dt".into(),
-                ],
-                self.db_password_env(profile),
-            ),
-            ProfileType::Mysql | ProfileType::Mariadb => {
-                let client = if profile.profile_type == ProfileType::Mariadb { "mariadb" } else { "mysql" };
-                // Mot de passe transmis par MYSQL_PWD (jamais en argument : visible dans `ps`).
-                let envs: Vec<(String, String)> = self
-                    .db_password_plain(profile)
-                    .map(|p| vec![("MYSQL_PWD".to_string(), p)])
-                    .unwrap_or_default();
-                (
+        let (cmd, args, envs): (&str, Vec<String>, Vec<(String, String)>) =
+            match profile.profile_type {
+                ProfileType::Postgres => (
                     "docker",
                     vec![
-                        "exec".into(), "-i".into(),
-                        "-e".into(), "MYSQL_PWD".into(),
+                        "exec".into(),
+                        "-i".into(),
+                        "-e".into(),
+                        "PGPASSWORD".into(),
                         container.into(),
-                        client.into(), "-u".into(), user.into(),
-                        db.into(), "-e".into(), "SHOW TABLES;".into(),
+                        "psql".into(),
+                        "-U".into(),
+                        user.into(),
+                        "-d".into(),
+                        db.into(),
+                        "-c".into(),
+                        "\\dt".into(),
                     ],
-                    envs,
-                )
-            }
-            ProfileType::Mongo => {
-                // Sans `database`, mongorestore a restauré toutes les bases : on les liste.
-                let eval = if src.database.is_some() {
-                    "db.getCollectionNames().join('\\n')"
-                } else {
-                    "db.adminCommand({listDatabases: 1}).databases.map(d => d.name).join('\\n')"
-                };
-                (
-                    "docker",
-                    vec![
-                        "exec".into(), "-i".into(), container.into(),
-                        "mongosh".into(), "--quiet".into(), "--eval".into(),
-                        eval.into(), db.into(),
-                    ],
-                    vec![],
-                )
-            }
-            _ => return None,
-        };
+                    self.db_password_env(profile),
+                ),
+                ProfileType::Mysql | ProfileType::Mariadb => {
+                    let client = if profile.profile_type == ProfileType::Mariadb {
+                        "mariadb"
+                    } else {
+                        "mysql"
+                    };
+                    // Mot de passe transmis par MYSQL_PWD (jamais en argument : visible dans `ps`).
+                    let envs: Vec<(String, String)> = self
+                        .db_password_plain(profile)
+                        .map(|p| vec![("MYSQL_PWD".to_string(), p)])
+                        .unwrap_or_default();
+                    (
+                        "docker",
+                        vec![
+                            "exec".into(),
+                            "-i".into(),
+                            "-e".into(),
+                            "MYSQL_PWD".into(),
+                            container.into(),
+                            client.into(),
+                            "-u".into(),
+                            user.into(),
+                            db.into(),
+                            "-e".into(),
+                            "SHOW TABLES;".into(),
+                        ],
+                        envs,
+                    )
+                }
+                ProfileType::Mongo => {
+                    // Sans `database`, mongorestore a restauré toutes les bases : on les liste.
+                    let eval = if src.database.is_some() {
+                        "db.getCollectionNames().join('\\n')"
+                    } else {
+                        "db.adminCommand({listDatabases: 1}).databases.map(d => d.name).join('\\n')"
+                    };
+                    (
+                        "docker",
+                        vec![
+                            "exec".into(),
+                            "-i".into(),
+                            container.into(),
+                            "mongosh".into(),
+                            "--quiet".into(),
+                            "--eval".into(),
+                            eval.into(),
+                            db.into(),
+                        ],
+                        vec![],
+                    )
+                }
+                _ => return None,
+            };
 
         let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let env_refs: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let env_refs: Vec<(&str, &str)> =
+            envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         match self.executor.execute(cmd, &arg_refs, &env_refs) {
             Ok(out) if out.success => {
                 let text = out.stdout.trim();
                 let preview: String = text.lines().take(20).collect::<Vec<_>>().join("\n");
-                let scope = if profile.profile_type == ProfileType::Mongo && src.database.is_none() {
+                let scope = if profile.profile_type == ProfileType::Mongo && src.database.is_none()
+                {
                     "toutes les bases"
                 } else {
                     db
@@ -1038,13 +1263,17 @@ impl<'a> ServerRestoreAction<'a> {
         let src = &profile.source;
         if let Some(env_name) = &src.password_env {
             if let Ok(val) = std::env::var(env_name) {
-                if !val.is_empty() { return Some(val); }
+                if !val.is_empty() {
+                    return Some(val);
+                }
             }
         }
         if let Some(file) = &src.password_file {
             if let Ok(val) = std::fs::read_to_string(file) {
                 let v = val.trim().to_string();
-                if !v.is_empty() { return Some(v); }
+                if !v.is_empty() {
+                    return Some(v);
+                }
             }
         }
         None
@@ -1112,7 +1341,10 @@ impl<'a> ServerRestoreAction<'a> {
             &profile,
             &snapshot,
             "backup.yml",
-            &["/root/backup-script/backup.yml", "/etc/infra-manage/backup.yml"],
+            &[
+                "/root/backup-script/backup.yml",
+                "/etc/infra-manage/backup.yml",
+            ],
             dest_dir,
         )?;
 
@@ -1122,7 +1354,10 @@ impl<'a> ServerRestoreAction<'a> {
                 &profile,
                 &snapshot,
                 ".env.backup",
-                &["/root/backup-script/.env.backup", "/etc/infra-manage/.env.backup"],
+                &[
+                    "/root/backup-script/.env.backup",
+                    "/etc/infra-manage/.env.backup",
+                ],
                 dest_dir,
             )
             .ok();
@@ -1202,5 +1437,9 @@ fn shell_quote(value: &str) -> String {
 
 /// Raccourcit un identifiant de snapshot pour l'affichage.
 fn short(snapshot: &str) -> &str {
-    if snapshot.len() > 8 { &snapshot[..8] } else { snapshot }
+    if snapshot.len() > 8 {
+        &snapshot[..8]
+    } else {
+        snapshot
+    }
 }

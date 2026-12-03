@@ -1,18 +1,20 @@
 //! Action principale d'orchestration et d'exécution des sauvegardes.
 
+use chrono::Utc;
 use std::fs;
 use std::time::Instant;
-use chrono::Utc;
 use tracing::{error, info, warn};
 
 use crate::actions::history_action::HistoryAction;
 use crate::actions::retention_action::RetentionAction;
 use crate::actions::validation_action::VerifyBackupAction;
-use crate::core::abstract_traits::{CommandExecutor, LockService, NotificationService, StorageEngine};
+use crate::core::abstract_traits::{
+    CommandExecutor, LockService, NotificationService, StorageEngine,
+};
 use crate::core::exceptions::{DomainError, DomainResult};
 use crate::core::model::{
-    AppConfig, BackupMetadata, BackupProfile, BackupStatus, CompressionAlgorithm, ProfileType,
-    BackupReport, ProfileReport,
+    AppConfig, BackupMetadata, BackupProfile, BackupReport, BackupStatus, CompressionAlgorithm,
+    ProfileReport, ProfileType,
 };
 use crate::providers::database_provider::DatabaseProvider;
 use crate::providers::docker_provider::DockerProvider;
@@ -92,7 +94,10 @@ impl<'a> BackupAction<'a> {
             let _profile_guard = if dry_run {
                 None
             } else {
-                match self.lock_service.acquire_lock(&config.profile_lock_path(profile)) {
+                match self
+                    .lock_service
+                    .acquire_lock(&config.profile_lock_path(profile))
+                {
                     Ok(guard) => Some(guard),
                     Err(e) => {
                         error!(
@@ -118,7 +123,10 @@ impl<'a> BackupAction<'a> {
 
             match self.execute_profile(config, profile, dry_run) {
                 Ok(outcome) => {
-                    info!("[LOG ACTION] OK : Profil '{}' terminé avec succès", profile.name);
+                    info!(
+                        "[LOG ACTION] OK : Profil '{}' terminé avec succès",
+                        profile.name
+                    );
                     successful += 1;
                     reports.push(ProfileReport {
                         name: profile.name.clone(),
@@ -228,7 +236,9 @@ impl<'a> BackupAction<'a> {
 
     /// Exécute les `post_commands` du profil (échecs journalisés, sans masquer le résultat).
     fn run_post_commands(&self, profile: &BackupProfile, backup_ok: bool) {
-        let Some(post_cmds) = &profile.source.post_commands else { return };
+        let Some(post_cmds) = &profile.source.post_commands else {
+            return;
+        };
         if !backup_ok {
             warn!(
                 "[LOG ACTION] Profil '{}' en échec : exécution des post-commandes quand même",
@@ -245,7 +255,10 @@ impl<'a> BackupAction<'a> {
                     out.exit_code,
                     out.stderr.trim()
                 ),
-                Err(e) => error!("[LOG ACTION] Post-commande '{}' non lancée : {}", cmd_str, e),
+                Err(e) => error!(
+                    "[LOG ACTION] Post-commande '{}' non lancée : {}",
+                    cmd_str, e
+                ),
             }
         }
     }
@@ -264,10 +277,7 @@ impl<'a> BackupAction<'a> {
         // 1. Exécution des pré-commandes éventuelles
         if let Some(pre_cmds) = &profile.source.pre_commands {
             for cmd_str in pre_cmds {
-                info!(
-                    "[LOG ACTION] Exécution de la pré-commande : '{}'",
-                    cmd_str
-                );
+                info!("[LOG ACTION] Exécution de la pré-commande : '{}'", cmd_str);
                 let output = self.executor.execute("sh", &["-c", cmd_str], &[])?;
                 if !output.success {
                     return Err(DomainError::Execution {
@@ -400,9 +410,8 @@ impl<'a> BackupAction<'a> {
                     // Le dump est écrit en clair puis réellement compressé (gzip / zstd).
                     let raw_path = base_dir.join(format!("{}.raw.part", file_name));
                     let level = profile.compression.as_ref().and_then(|c| c.level);
-                    let result = dump(&raw_path).and_then(|_| {
-                        compress_file(&raw_path, &tmp_path, compression_algo, level)
-                    });
+                    let result = dump(&raw_path)
+                        .and_then(|_| compress_file(&raw_path, &tmp_path, compression_algo, level));
                     let _ = fs::remove_file(&raw_path);
                     result
                 }
@@ -411,12 +420,7 @@ impl<'a> BackupAction<'a> {
             ProfileType::Filesystem => {
                 let paths = profile.source.paths.as_deref().unwrap_or(&[]);
                 let excludes = profile.source.exclude.as_deref().unwrap_or(&[]);
-                fs_provider.create_archive(
-                    paths,
-                    &tmp_path,
-                    excludes,
-                    profile.compression.as_ref(),
-                )
+                fs_provider.create_archive(paths, &tmp_path, excludes, profile.compression.as_ref())
             }
             ProfileType::Restic => unreachable!(),
         };
@@ -498,9 +502,9 @@ impl<'a> BackupAction<'a> {
 
             // Sans copie distante, la sauvegarde est inutilisable si le serveur tombe :
             // le profil est donc en échec (l'archive locale est conservée).
-            if let Err(e) = self
-                .storage
-                .upload_to_remote(&final_path, &remote_file, false, timeout, &extra)
+            if let Err(e) =
+                self.storage
+                    .upload_to_remote(&final_path, &remote_file, false, timeout, &extra)
             {
                 let message = format!(
                     "sauvegarde locale créée ({}) mais envoi vers '{}' en échec : {}",

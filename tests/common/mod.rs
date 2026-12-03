@@ -137,7 +137,8 @@ impl TestEnvironment {
     pub fn write_config_yaml(&self, config: &AppConfig) {
         let yaml_str = serde_yaml::to_string(config).expect("Sérialisation YAML impossible");
         let mut file = File::create(&self.config_file).expect("Création fichier config impossible");
-        file.write_all(yaml_str.as_bytes()).expect("Écriture YAML impossible");
+        file.write_all(yaml_str.as_bytes())
+            .expect("Écriture YAML impossible");
     }
 
     /// Crée un dossier source avec des fichiers fictifs pour tester le profil filesystem.

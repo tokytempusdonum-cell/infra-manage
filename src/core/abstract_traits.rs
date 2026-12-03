@@ -4,9 +4,9 @@
 //! (exécuteur de commandes, moteur de stockage, notification, verrouillage)
 //! sans aucune dépendance envers les bibliothèques tierces d'implémentation.
 
-use std::path::{Path, PathBuf};
 use super::exceptions::DomainResult;
 use super::model::{BackupMetadata, BackupReport};
+use std::path::{Path, PathBuf};
 
 /// Résultat d'exécution d'une commande système.
 #[derive(Debug, Clone)]
@@ -59,7 +59,11 @@ pub trait StorageEngine: Send + Sync {
     fn save_metadata(&self, base_dir: &Path, metadata: &BackupMetadata) -> DomainResult<()>;
 
     /// Liste toutes les sauvegardes présentes dans le répertoire, avec filtre optionnel par profil.
-    fn list_backups(&self, base_dir: &Path, profile: Option<&str>) -> DomainResult<Vec<BackupMetadata>>;
+    fn list_backups(
+        &self,
+        base_dir: &Path,
+        profile: Option<&str>,
+    ) -> DomainResult<Vec<BackupMetadata>>;
 
     /// Recherche une sauvegarde par son identifiant ou par nom de fichier.
     fn find_backup(&self, base_dir: &Path, id: &str) -> DomainResult<Option<BackupMetadata>>;
@@ -78,7 +82,11 @@ pub trait StorageEngine: Send + Sync {
     ) -> DomainResult<()>;
 
     /// Liste les fichiers d'un dossier distant (rclone lsf), sans récursion.
-    fn list_remote_files(&self, remote_dir: &str, extra_args: &[String]) -> DomainResult<Vec<String>>;
+    fn list_remote_files(
+        &self,
+        remote_dir: &str,
+        extra_args: &[String],
+    ) -> DomainResult<Vec<String>>;
 
     /// Télécharge un fichier d'un dossier distant (rclone copyto) puis vérifie la copie
     /// (rclone check). Retourne le chemin local du fichier téléchargé.

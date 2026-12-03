@@ -5,10 +5,10 @@ use std::fs;
 use std::path::Path;
 use tracing::info;
 
+use super::stream_compression::RestoreInput;
 use crate::core::abstract_traits::CommandExecutor;
 use crate::core::exceptions::{DomainError, DomainResult};
 use crate::core::model::BackupProfile;
-use super::stream_compression::RestoreInput;
 
 /// Variante de la famille MySQL (binaires de dump et de client).
 struct SqlFlavor {
@@ -122,15 +122,7 @@ impl<'a> DatabaseProvider<'a> {
             );
 
             let mut args = vec![
-                "-h",
-                host,
-                "-p",
-                &port_str,
-                "-U",
-                db_user,
-                "-Fc",
-                "-d",
-                db_name,
+                "-h", host, "-p", &port_str, "-U", db_user, "-Fc", "-d", db_name,
             ];
 
             if let Some(extra) = &src.dump_options {
@@ -170,38 +162,39 @@ impl<'a> DatabaseProvider<'a> {
             envs.push(("MYSQL_PWD", pwd.as_str()));
         }
 
-        let (command, mut args): (String, Vec<String>) = if let Some(container) = &src.container_name {
-            info!(
-                "[LOG DATABASE] Exécution du dump {} pour le conteneur '{}' (base: {})",
-                flavor.label, container, db_name
-            );
-            (
-                "docker".to_string(),
-                vec![
-                    "exec".to_string(),
-                    "-e".to_string(),
-                    "MYSQL_PWD".to_string(),
-                    container.clone(),
+        let (command, mut args): (String, Vec<String>) =
+            if let Some(container) = &src.container_name {
+                info!(
+                    "[LOG DATABASE] Exécution du dump {} pour le conteneur '{}' (base: {})",
+                    flavor.label, container, db_name
+                );
+                (
+                    "docker".to_string(),
+                    vec![
+                        "exec".to_string(),
+                        "-e".to_string(),
+                        "MYSQL_PWD".to_string(),
+                        container.clone(),
+                        flavor.dump_bin.to_string(),
+                    ],
+                )
+            } else {
+                let host = src.host.as_deref().unwrap_or("localhost");
+                let port = src.port.unwrap_or(3306);
+                info!(
+                    "[LOG DATABASE] Exécution du dump {} direct sur {}:{} (base: {})",
+                    flavor.label, host, port, db_name
+                );
+                (
                     flavor.dump_bin.to_string(),
-                ],
-            )
-        } else {
-            let host = src.host.as_deref().unwrap_or("localhost");
-            let port = src.port.unwrap_or(3306);
-            info!(
-                "[LOG DATABASE] Exécution du dump {} direct sur {}:{} (base: {})",
-                flavor.label, host, port, db_name
-            );
-            (
-                flavor.dump_bin.to_string(),
-                vec![
-                    "-h".to_string(),
-                    host.to_string(),
-                    "-P".to_string(),
-                    port.to_string(),
-                ],
-            )
-        };
+                    vec![
+                        "-h".to_string(),
+                        host.to_string(),
+                        "-P".to_string(),
+                        port.to_string(),
+                    ],
+                )
+            };
 
         args.extend(
             [
@@ -355,31 +348,32 @@ impl<'a> DatabaseProvider<'a> {
             flavor.label, sql_file, db_name
         );
 
-        let (command, mut args): (String, Vec<String>) = if let Some(container) = &src.container_name {
-            (
-                "docker".to_string(),
-                vec![
-                    "exec".to_string(),
-                    "-i".to_string(),
-                    "-e".to_string(),
-                    "MYSQL_PWD".to_string(),
-                    container.clone(),
+        let (command, mut args): (String, Vec<String>) =
+            if let Some(container) = &src.container_name {
+                (
+                    "docker".to_string(),
+                    vec![
+                        "exec".to_string(),
+                        "-i".to_string(),
+                        "-e".to_string(),
+                        "MYSQL_PWD".to_string(),
+                        container.clone(),
+                        flavor.client_bin.to_string(),
+                    ],
+                )
+            } else {
+                let host = src.host.as_deref().unwrap_or("localhost");
+                let port = src.port.unwrap_or(3306);
+                (
                     flavor.client_bin.to_string(),
-                ],
-            )
-        } else {
-            let host = src.host.as_deref().unwrap_or("localhost");
-            let port = src.port.unwrap_or(3306);
-            (
-                flavor.client_bin.to_string(),
-                vec![
-                    "-h".to_string(),
-                    host.to_string(),
-                    "-P".to_string(),
-                    port.to_string(),
-                ],
-            )
-        };
+                    vec![
+                        "-h".to_string(),
+                        host.to_string(),
+                        "-P".to_string(),
+                        port.to_string(),
+                    ],
+                )
+            };
         args.extend(["-u", db_user, db_name].iter().map(|s| s.to_string()));
 
         // Décompression automatique (gzip / zstd détectés par magic bytes) ; SQL en clair accepté.
@@ -652,7 +646,11 @@ impl<'a> DatabaseProvider<'a> {
             output.stdout.trim()
         };
         let version = extract_version_number(raw)?;
-        Some(format!("{}-{}", label, sanitize_version_for_filename(&version)))
+        Some(format!(
+            "{}-{}",
+            label,
+            sanitize_version_for_filename(&version)
+        ))
     }
 }
 

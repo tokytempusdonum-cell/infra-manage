@@ -37,7 +37,9 @@ fn config_with(env: &TestEnvironment, p: BackupProfile) -> AppConfig {
 fn run_backup(env: &TestEnvironment, config: &AppConfig, name: &str) -> BackupMetadataLite {
     let storage = env.storage();
     let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
-    action.execute(config, Some(name), false).expect("sauvegarde échouée");
+    action
+        .execute(config, Some(name), false)
+        .expect("sauvegarde échouée");
     let b = storage.list_backups(&env.backup_dir, Some(name)).unwrap();
     assert_eq!(b.len(), 1);
     BackupMetadataLite {
@@ -75,7 +77,11 @@ fn test_mongo_backup_container_with_password_keeps_secret_out_of_args() {
     );
 
     let b = run_backup(&env, &config, "mongo-app");
-    assert!(b.path.ends_with(".archive.gz"), "extension inattendue : {}", b.path);
+    assert!(
+        b.path.ends_with(".archive.gz"),
+        "extension inattendue : {}",
+        b.path
+    );
     assert_eq!(b.compression, CompressionAlgorithm::Gzip);
     assert_eq!(b.profile_type, ProfileType::Mongo);
 
@@ -83,16 +89,35 @@ fn test_mongo_backup_container_with_password_keeps_secret_out_of_args() {
         .executor
         .get_calls()
         .into_iter()
-        .find(|c| c.args.iter().any(|a| a.contains("mongodump")) && !c.args.contains(&"--version".to_string()))
+        .find(|c| {
+            c.args.iter().any(|a| a.contains("mongodump"))
+                && !c.args.contains(&"--version".to_string())
+        })
         .expect("mongodump non appelé");
     assert_eq!(call.command, "docker");
-    for expected in ["--archive", "--gzip", "--quiet", "--db", "appdb", "--username", "root",
-                     "--authenticationDatabase", "admin", "mongo-app-1"] {
-        assert!(call.args.contains(&expected.to_string()), "argument manquant : {}", expected);
+    for expected in [
+        "--archive",
+        "--gzip",
+        "--quiet",
+        "--db",
+        "appdb",
+        "--username",
+        "root",
+        "--authenticationDatabase",
+        "admin",
+        "mongo-app-1",
+    ] {
+        assert!(
+            call.args.contains(&expected.to_string()),
+            "argument manquant : {}",
+            expected
+        );
     }
     // Le mot de passe ne doit JAMAIS figurer dans les arguments
     assert!(call.args.iter().all(|a| !a.contains("s3cr3t-pwd")));
-    assert!(call.envs.contains(&("MONGO_PWD".to_string(), "s3cr3t-pwd".to_string())));
+    assert!(call
+        .envs
+        .contains(&("MONGO_PWD".to_string(), "s3cr3t-pwd".to_string())));
     // `docker exec -e MONGO_PWD` (valeur lue depuis l'environnement du client)
     let pos = call.args.iter().position(|a| a == "-e").unwrap();
     assert_eq!(call.args[pos + 1], "MONGO_PWD");
@@ -121,7 +146,10 @@ fn test_mongo_backup_host_mode_without_auth_calls_mongodump_directly() {
         .into_iter()
         .find(|c| c.command == "mongodump" && !c.args.contains(&"--version".to_string()))
         .expect("mongodump direct attendu");
-    assert!(call.args.windows(2).any(|w| w[0] == "--host" && w[1] == "10.0.0.5:27018"));
+    assert!(call
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--host" && w[1] == "10.0.0.5:27018"));
     // Pas de --db : toutes les bases
     assert!(!call.args.contains(&"--db".to_string()));
     assert!(call.envs.is_empty());
@@ -148,7 +176,12 @@ fn test_mongo_without_gzip_produces_plain_archive() {
     let b = run_backup(&env, &config, "mongo-plain");
     assert!(b.path.ends_with(".archive"));
     assert_eq!(b.compression, CompressionAlgorithm::None);
-    let call = env.executor.get_calls().into_iter().find(|c| c.args.contains(&"mongodump".to_string())).unwrap();
+    let call = env
+        .executor
+        .get_calls()
+        .into_iter()
+        .find(|c| c.args.contains(&"mongodump".to_string()))
+        .unwrap();
     assert!(!call.args.contains(&"--gzip".to_string()));
 }
 
@@ -182,7 +215,11 @@ fn test_mongo_restore_uses_mongorestore_with_stdin_and_gzip() {
         .expect("mongorestore non appelé");
     assert_eq!(call.command, "docker");
     for expected in ["exec", "-i", "--archive", "--drop", "--gzip", "mongo-r-1"] {
-        assert!(call.args.contains(&expected.to_string()), "argument manquant : {}", expected);
+        assert!(
+            call.args.contains(&expected.to_string()),
+            "argument manquant : {}",
+            expected
+        );
     }
 }
 
@@ -214,8 +251,14 @@ fn test_mongo_restore_to_other_database_renames_namespace() {
         .into_iter()
         .find(|c| c.args.contains(&"mongorestore".to_string()))
         .unwrap();
-    assert!(call.args.windows(2).any(|w| w[0] == "--nsFrom" && w[1] == "prod.*"));
-    assert!(call.args.windows(2).any(|w| w[0] == "--nsTo" && w[1] == "staging.*"));
+    assert!(call
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--nsFrom" && w[1] == "prod.*"));
+    assert!(call
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--nsTo" && w[1] == "staging.*"));
 }
 
 #[test]
@@ -238,7 +281,11 @@ fn test_mongo_restore_dest_db_requires_source_database() {
     let err = RestoreAction::new(&env.executor, &storage)
         .execute(&config, &b.id, None, Some("other"), None, false)
         .unwrap_err();
-    assert!(matches!(err, DomainError::Config(_)), "erreur inattendue : {:?}", err);
+    assert!(
+        matches!(err, DomainError::Config(_)),
+        "erreur inattendue : {:?}",
+        err
+    );
 }
 
 #[test]
@@ -258,17 +305,30 @@ fn test_mariadb_backup_uses_mariadb_dump_and_restore_uses_mariadb_client() {
         ),
     );
     let b = run_backup(&env, &config, "maria");
-    assert!(b.path.ends_with(".sql.gz"), "extension inattendue : {}", b.path);
+    assert!(
+        b.path.ends_with(".sql.gz"),
+        "extension inattendue : {}",
+        b.path
+    );
     assert_eq!(b.profile_type, ProfileType::Mariadb);
 
     let dump = env
         .executor
         .get_calls()
         .into_iter()
-        .find(|c| c.args.contains(&"mariadb-dump".to_string()) && !c.args.contains(&"--version".to_string()))
+        .find(|c| {
+            c.args.contains(&"mariadb-dump".to_string())
+                && !c.args.contains(&"--version".to_string())
+        })
         .expect("mariadb-dump non appelé");
     assert!(!dump.args.contains(&"mysqldump".to_string()));
-    for expected in ["--single-transaction", "--routines", "--triggers", "--events", "shop"] {
+    for expected in [
+        "--single-transaction",
+        "--routines",
+        "--triggers",
+        "--events",
+        "shop",
+    ] {
         assert!(dump.args.contains(&expected.to_string()));
     }
 
@@ -293,7 +353,11 @@ fn test_mysql_profile_still_uses_mysqldump() {
     BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier)
         .execute(&config, Some("ghost"), false)
         .unwrap();
-    assert!(env.executor.get_calls().iter().any(|c| c.args.contains(&"mysqldump".to_string())));
+    assert!(env
+        .executor
+        .get_calls()
+        .iter()
+        .any(|c| c.args.contains(&"mysqldump".to_string())));
 }
 
 #[test]
@@ -334,7 +398,10 @@ fn validation_error(env: &TestEnvironment, p: BackupProfile) -> String {
 fn test_mongo_validation_rules() {
     let env = TestEnvironment::new();
 
-    let msg = validation_error(&env, profile("m", ProfileType::Mongo, SourceConfig::default()));
+    let msg = validation_error(
+        &env,
+        profile("m", ProfileType::Mongo, SourceConfig::default()),
+    );
     assert!(msg.contains("container_name"));
 
     let msg = validation_error(
@@ -354,7 +421,10 @@ fn test_mongo_validation_rules() {
     let mut zstd = profile(
         "m",
         ProfileType::Mongo,
-        SourceConfig { container_name: Some("c".to_string()), ..Default::default() },
+        SourceConfig {
+            container_name: Some("c".to_string()),
+            ..Default::default()
+        },
     );
     zstd.compression = Some(CompressionConfig {
         enabled: true,

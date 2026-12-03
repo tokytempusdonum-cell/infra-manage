@@ -1,15 +1,17 @@
 //! Tests unitaires de la politique de rétention et de rotation des archives.
 
+use chrono::{Duration, Utc};
 use std::fs;
 use std::path::PathBuf;
-use chrono::{Duration, Utc};
 
 mod common;
 use common::TestEnvironment;
 
 use backup_cli::actions::retention_action::RetentionAction;
 use backup_cli::core::abstract_traits::StorageEngine;
-use backup_cli::core::model::{BackupMetadata, BackupStatus, CompressionAlgorithm, ProfileType, RetentionPolicy};
+use backup_cli::core::model::{
+    BackupMetadata, BackupStatus, CompressionAlgorithm, ProfileType, RetentionPolicy,
+};
 
 #[test]
 fn test_retention_purges_files_older_than_days() {
@@ -51,7 +53,9 @@ fn test_retention_purges_files_older_than_days() {
         status: BackupStatus::Success,
         duration_seconds: 1.0,
     };
-    storage.save_metadata(&env.backup_dir, &recent_meta).unwrap();
+    storage
+        .save_metadata(&env.backup_dir, &recent_meta)
+        .unwrap();
 
     let action = RetentionAction::new(&storage, None);
     let deleted_count = action
@@ -59,10 +63,15 @@ fn test_retention_purges_files_older_than_days() {
         .expect("Rétention échouée");
 
     assert_eq!(deleted_count, 1, "Une seule sauvegarde doit être purgée");
-    assert!(!old_file.exists(), "Le fichier ancien aurait dû être supprimé");
+    assert!(
+        !old_file.exists(),
+        "Le fichier ancien aurait dû être supprimé"
+    );
     assert!(recent_file.exists(), "Le fichier récent doit être conservé");
 
-    let backups = storage.list_backups(&env.backup_dir, Some("authentik")).unwrap();
+    let backups = storage
+        .list_backups(&env.backup_dir, Some("authentik"))
+        .unwrap();
     assert_eq!(backups.len(), 1);
     assert_eq!(backups[0].id, "recent_authentik_backup");
 }
@@ -106,7 +115,10 @@ fn test_retention_dry_run_preserves_all_files() {
         .expect("Rétention dry-run échouée");
 
     assert_eq!(deleted_count, 1, "Une purge aurait dû être identifiée");
-    assert!(old_file.exists(), "Le fichier physique ne doit PAS être supprimé en mode dry-run");
+    assert!(
+        old_file.exists(),
+        "Le fichier physique ne doit PAS être supprimé en mode dry-run"
+    );
 }
 
 #[test]
@@ -153,20 +165,27 @@ fn test_retention_never_deletes_the_latest_backup() {
     // Sauvegardes en échec depuis longtemps : toutes les archives dépassent `days`.
     let mut files = Vec::new();
     for (i, age) in [40, 30, 20].iter().enumerate() {
-        let file = env.backup_dir.join(format!("stale{}_authentik_backup.dump", i));
+        let file = env
+            .backup_dir
+            .join(format!("stale{}_authentik_backup.dump", i));
         fs::write(&file, "dump").unwrap();
-        storage.save_metadata(&env.backup_dir, &BackupMetadata {
-            id: format!("stale{}_authentik_backup", i),
-            profile_name: "authentik".to_string(),
-            profile_type: ProfileType::Postgres,
-            created_at: Utc::now() - Duration::days(*age),
-            file_path: file.clone(),
-            file_size: 4,
-            checksum_sha256: "h".to_string(),
-            compression: CompressionAlgorithm::None,
-            status: BackupStatus::Success,
-            duration_seconds: 1.0,
-        }).unwrap();
+        storage
+            .save_metadata(
+                &env.backup_dir,
+                &BackupMetadata {
+                    id: format!("stale{}_authentik_backup", i),
+                    profile_name: "authentik".to_string(),
+                    profile_type: ProfileType::Postgres,
+                    created_at: Utc::now() - Duration::days(*age),
+                    file_path: file.clone(),
+                    file_size: 4,
+                    checksum_sha256: "h".to_string(),
+                    compression: CompressionAlgorithm::None,
+                    status: BackupStatus::Success,
+                    duration_seconds: 1.0,
+                },
+            )
+            .unwrap();
         files.push(file);
     }
 
@@ -175,5 +194,8 @@ fn test_retention_never_deletes_the_latest_backup() {
         .unwrap();
     assert_eq!(deleted, 2);
     assert!(!files[0].exists() && !files[1].exists());
-    assert!(files[2].exists(), "la sauvegarde la plus récente doit être conservée");
+    assert!(
+        files[2].exists(),
+        "la sauvegarde la plus récente doit être conservée"
+    );
 }

@@ -92,9 +92,34 @@ crontab -l
 - Mets `configs` (restic) à une heure à part : l'envoi vers S3 peut durer longtemps.
 - Chaque ligne cron lance un seul profil, donc tu reçois un message Slack par profil. Pour un seul bilan par nuit, planifie une seule ligne `backup run` sans `--profile`.
 
-**6. Ce que tu reçois dans Slack**
+**6. Ce que tu reçois par notification**
 
-Chaque cycle envoie un message avec le total, le nombre de réussites, le nombre d'échecs et la durée. Les échecs sont listés en premier avec leur cause, suivis des profils réussis avec leur taille. L'URL du webhook se règle avec `slack_webhook_env: SLACK_WEBHOOK_URL`. Une simulation (`--dry-run`) n'envoie rien.
+Chaque cycle envoie un message avec le total, le nombre de réussites, le nombre d'échecs et la durée. Les échecs sont listés en premier avec leur cause, suivis des profils réussis avec leur taille. Une simulation (`--dry-run`) n'envoie rien.
+
+- **Slack** : règle l'URL du webhook avec `slack_webhook_env: SLACK_WEBHOOK_URL` (ou `slack_webhook_url`).
+- **Email (SMTP)** : ajoute un bloc `email` dans `settings.notifications` pour envoyer le même bilan par email.
+
+Exemple :
+
+```yaml
+settings:
+  notifications:
+    enabled: true
+    slack_webhook_env: SLACK_WEBHOOK_URL
+    email:
+      enabled: true
+      smtp_host: smtp.example.com
+      smtp_port: 587
+      smtp_username_env: SMTP_USERNAME
+      smtp_password_env: SMTP_PASSWORD
+      from: backup@example.com
+      to:
+        - ops@example.com
+      subject_prefix: "[BACKUP]"
+      starttls: true
+```
+
+Les identifiants SMTP doivent être fournis via des variables d'environnement (par exemple dans `.env.backup`), pas en clair dans le YAML.
 
 **7. Ce qui est sauvegardé et ce qui ne l'est pas**
 

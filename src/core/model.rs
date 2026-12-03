@@ -3,9 +3,9 @@
 //! Ce module contient les structures de configuration, de profil, de métadonnées
 //! et d'historique, exemptes d'I/O direct conformément aux principes du domaine.
 
-use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 use super::exceptions::{DomainError, DomainResult};
 
@@ -77,7 +77,7 @@ fn default_lock_file() -> PathBuf {
 /// Paramètres de notification d'alerte et de suivi d'exécution.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationConfig {
-    /// Activation ou désactivation des notifications.
+    /// Activation ou désactivation globale des notifications.
     #[serde(default = "default_true")]
     pub enabled: bool,
 
@@ -86,6 +86,81 @@ pub struct NotificationConfig {
 
     /// Nom de la variable d'environnement contenant l'URL du webhook Slack.
     pub slack_webhook_env: Option<String>,
+
+    /// Configuration optionnelle d'envoi d'email par SMTP.
+    #[serde(default)]
+    pub email: Option<EmailNotificationConfig>,
+}
+
+/// Paramètres d'envoi de notifications par email (SMTP classique).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailNotificationConfig {
+    /// Activation ou désactivation du canal email.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Hôte SMTP (ex: "smtp.gmail.com", "smtp.example.com").
+    pub smtp_host: String,
+
+    /// Port SMTP (défaut : 587 pour STARTTLS).
+    #[serde(default = "default_smtp_port")]
+    pub smtp_port: u16,
+
+    /// Nom d'utilisateur SMTP (en clair, déconseillé). Préférer `smtp_username_env`.
+    pub smtp_username: Option<String>,
+
+    /// Variable d'environnement contenant le nom d'utilisateur SMTP.
+    pub smtp_username_env: Option<String>,
+
+    /// Variable d'environnement contenant le mot de passe SMTP.
+    pub smtp_password_env: Option<String>,
+
+    /// Adresse expéditrice (ex: "backup@example.com").
+    pub from: String,
+
+    /// Destinataires du message.
+    #[serde(deserialize_with = "deserialize_email_recipients")]
+    pub to: Vec<String>,
+
+    /// Préfixe optionnel ajouté au sujet (ex: "[PROD]").
+    pub subject_prefix: Option<String>,
+
+    /// Active STARTTLS sur les ports non implicites (défaut : true).
+    #[serde(default = "default_true")]
+    pub starttls: bool,
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+
+fn deserialize_email_recipients<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+
+    let value = OneOrMany::deserialize(deserializer)?;
+    let recipients = match value {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    };
+    let cleaned: Vec<String> = recipients
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return Err(serde::de::Error::custom(
+            "email.to doit contenir au moins une adresse destinataire",
+        ));
+    }
+    Ok(cleaned)
 }
 
 /// Paramètres de stockage distant (ex: S3 via rclone).
@@ -620,17 +695,15 @@ impl AppConfig {
                     }
                 }
             }
-            ProfileType::Filesystem => {
-                match &src.paths {
-                    Some(paths) if !paths.is_empty() => {}
-                    _ => {
-                        return Err(DomainError::Config(format!(
-                            "Profil Filesystem '{}' : au moins un chemin dans 'paths' est requis",
-                            profile.name
-                        )));
-                    }
+            ProfileType::Filesystem => match &src.paths {
+                Some(paths) if !paths.is_empty() => {}
+                _ => {
+                    return Err(DomainError::Config(format!(
+                        "Profil Filesystem '{}' : au moins un chemin dans 'paths' est requis",
+                        profile.name
+                    )));
                 }
-            }
+            },
             ProfileType::Restic => {
                 if src.restic_repository.is_none() && profile.destination.path.is_none() {
                     return Err(DomainError::Config(format!(
@@ -723,7 +796,13 @@ impl AppConfig {
         let safe_name: String = profile
             .name
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let stem = base
             .file_stem()
@@ -992,10 +1071,7 @@ impl AppConfig {
             .filter(|p| p.profile_type != ProfileType::Restic)
         {
             let app = p.application_name();
-            let key = map
-                .keys()
-                .find(|k| k.eq_ignore_ascii_case(app))
-                .cloned();
+            let key = map.keys().find(|k| k.eq_ignore_ascii_case(app)).cloned();
             match key {
                 Some(k) => map.entry(k).or_default().push(p),
                 None => {
@@ -1021,7 +1097,11 @@ impl AppConfig {
         if let Some(name) = storage.server_name.as_ref().filter(|n| !n.is_empty()) {
             return Some(name.clone());
         }
-        let path = storage.remote.split_once(':').map(|(_, p)| p).unwrap_or(&storage.remote);
+        let path = storage
+            .remote
+            .split_once(':')
+            .map(|(_, p)| p)
+            .unwrap_or(&storage.remote);
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         if segments.len() >= 2 {
             Some(segments[segments.len() - 2].to_string())

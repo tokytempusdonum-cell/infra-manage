@@ -12,6 +12,18 @@ settings:
   notifications:
     enabled: true
     slack_webhook_env: SLACK_WEBHOOK_URL
+    # Optionnel : envoi du bilan par email SMTP
+    # email:
+    #   enabled: true
+    #   smtp_host: smtp.example.com
+    #   smtp_port: 587
+    #   smtp_username_env: SMTP_USERNAME
+    #   smtp_password_env: SMTP_PASSWORD
+    #   from: backup@example.com
+    #   to:
+    #     - ops@example.com
+    #   subject_prefix: "[BACKUP]"
+    #   starttls: true
 
   # Dossier racine des applications : l'application « authentik » vit dans /opt/authentik.
   # Sert à restaurer la configuration (docker-compose, .env) avec `restore --application`.
