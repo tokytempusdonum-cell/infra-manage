@@ -171,3 +171,36 @@ fn test_config_files_rejected_on_non_restic_profile() {
         _ => panic!("Type d'erreur inattendu : {:?}", err),
     }
 }
+
+#[test]
+fn test_unknown_keys_are_detected() {
+    let env = TestEnvironment::new();
+    let config = env.build_sample_config();
+    let known = serde_yaml::to_string(&config).unwrap();
+    assert!(
+        config.unknown_keys(&known).is_empty(),
+        "une config re-sérialisée ne doit contenir aucune clé inconnue"
+    );
+
+    // Faute de frappe dans settings et clé mal placée dans un profil.
+    let mut raw: serde_yaml::Value = serde_yaml::from_str(&known).unwrap();
+    raw["settings"]["log_levle"] = "debug".into();
+    raw["profiles"][2]["source"]["pattern"] = serde_yaml::Value::Sequence(vec!["**/*.env".into()]);
+    let raw_str = serde_yaml::to_string(&raw).unwrap();
+    let parsed: backup_cli::core::model::AppConfig = serde_yaml::from_str(&raw_str).unwrap();
+
+    let unknown = parsed.unknown_keys(&raw_str);
+    assert_eq!(
+        unknown,
+        vec![
+            "settings.log_levle".to_string(),
+            "profiles[2].source.pattern".to_string()
+        ]
+    );
+}
+
+#[test]
+fn test_default_config_patterns_include_named_env_files() {
+    let patterns = backup_cli::core::model::ConfigFilesConfig::default_patterns();
+    assert!(patterns.iter().any(|p| p == "**/*.env"));
+}

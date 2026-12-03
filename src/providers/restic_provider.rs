@@ -262,15 +262,38 @@ impl<'a> ResticProvider<'a> {
                         continue;
                     }
                 };
-                if !entry.file_type().is_file() {
+                let path = entry.path();
+                let file_type = entry.file_type();
+                // Un lien symbolique vers un fichier compte comme un fichier de config.
+                // Les liens vers des dossiers ne sont pas suivis (follow_links(false)).
+                let is_file_symlink = file_type.is_symlink()
+                    && std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false);
+                if !file_type.is_file() && !is_file_symlink {
                     continue;
                 }
-                let path = entry.path();
                 if is_excluded_by_patterns(path, &root, &exclude_patterns) {
                     continue;
                 }
-                if matches_config_patterns(path, &root, &compiled) {
-                    found.insert(path.to_path_buf());
+                if !matches_config_patterns(path, &root, &compiled) {
+                    continue;
+                }
+                found.insert(path.to_path_buf());
+                if is_file_symlink {
+                    // restic sauvegarde un lien comme un lien : on ajoute sa cible
+                    // pour que le contenu soit présent dans le snapshot.
+                    match std::fs::canonicalize(path) {
+                        Ok(target) => {
+                            debug!(
+                                "[LOG RESTIC] Lien {:?} -> {:?} : cible ajoutée",
+                                path, target
+                            );
+                            found.insert(target);
+                        }
+                        Err(e) => warn!(
+                            "[LOG RESTIC] Cible du lien {:?} introuvable ({}): {}",
+                            path, profile.name, e
+                        ),
+                    }
                 }
             }
         }

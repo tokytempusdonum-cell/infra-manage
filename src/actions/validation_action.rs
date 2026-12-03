@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::core::abstract_traits::StorageEngine;
 use crate::core::exceptions::{DomainError, DomainResult};
@@ -174,6 +174,13 @@ impl ValidateConfigAction {
         })?;
 
         config.validate()?;
+
+        for key in config.unknown_keys(&content) {
+            warn!(
+                "[LOG ACTION] Clé inconnue ignorée dans {:?} : '{}' (faute de frappe ou mauvaise indentation ?)",
+                config_path, key
+            );
+        }
 
         info!(
             "[LOG ACTION] Configuration valide : version {}, {} profil(s) configuré(s)",

@@ -22,6 +22,69 @@ pub struct AppConfig {
     pub profiles: Vec<BackupProfile>,
 }
 
+impl AppConfig {
+    /// Liste les clés présentes dans le YAML brut mais inconnues du modèle.
+    ///
+    /// serde ignore silencieusement les clés inconnues : une faute de frappe ou une
+    /// mauvaise indentation (ex: `patterns` hors de `config_files`) passe inaperçue.
+    /// On compare donc le YAML brut avec la configuration re-sérialisée : toute clé
+    /// du brut absente du re-sérialisé n'a pas été reconnue. Les chemins sont
+    /// retournés sous forme pointée (ex: `profiles[3].source.config_files.pattern`).
+    pub fn unknown_keys(&self, raw_yaml: &str) -> Vec<String> {
+        let Ok(raw) = serde_yaml::from_str::<serde_yaml::Value>(raw_yaml) else {
+            return Vec::new();
+        };
+        let Ok(known) = serde_yaml::to_value(self) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        collect_unknown_keys(&raw, &known, "", &mut out);
+        out
+    }
+}
+
+fn collect_unknown_keys(
+    raw: &serde_yaml::Value,
+    known: &serde_yaml::Value,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    use serde_yaml::Value;
+    match (raw, known) {
+        (Value::Mapping(r), Value::Mapping(k)) => {
+            for (key, rv) in r {
+                let name = match key {
+                    Value::String(s) => s.clone(),
+                    other => serde_yaml::to_string(other)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
+                };
+                // Clé de fusion YAML (`<<: *ancre`) : pas une clé du modèle.
+                if name == "<<" {
+                    continue;
+                }
+                let child = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{}.{}", path, name)
+                };
+                match k.get(key) {
+                    Some(kv) => collect_unknown_keys(rv, kv, &child, out),
+                    None => out.push(child),
+                }
+            }
+        }
+        (Value::Sequence(r), Value::Sequence(k)) => {
+            for (i, (rv, kv)) in r.iter().zip(k.iter()).enumerate() {
+                collect_unknown_keys(rv, kv, &format!("{}[{}]", path, i), out);
+            }
+        }
+        (Value::Tagged(r), _) => collect_unknown_keys(&r.value, known, path, out),
+        _ => {}
+    }
+}
+
 /// Réglages généraux partagés entre tous les profils.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalSettings {
@@ -326,6 +389,7 @@ impl ConfigFilesConfig {
             "**/compose.yaml".to_string(),
             "**/.env".to_string(),
             "**/.env.*".to_string(),
+            "**/*.env".to_string(),
             "**/env".to_string(),
             "**/*.config".to_string(),
             "**/*.yml".to_string(),

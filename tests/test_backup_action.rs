@@ -317,6 +317,104 @@ fn test_restic_backup_discovers_config_files() {
     );
 }
 
+#[test]
+fn test_restic_backup_discovers_named_env_and_symlinks() {
+    let env = TestEnvironment::new();
+    let mut config = env.build_sample_config();
+
+    // Arborescence d'application avec fichiers de config à découvrir
+    let app_dir = env.temp_dir.path().join("opt/myapp");
+    std::fs::create_dir_all(app_dir.join("sub")).unwrap();
+    std::fs::write(app_dir.join("docker-compose.yml"), "services: {}\n").unwrap();
+    std::fs::write(app_dir.join(".env"), "SECRET=x\n").unwrap();
+    // Fichier `<nom>.env`, couvert par les motifs par défaut
+    std::fs::write(app_dir.join("laravel.env"), "APP_KEY=x\n").unwrap();
+    // Lien symbolique vers un fichier situé hors de la racine de découverte
+    let shared = env.temp_dir.path().join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("real.env"), "A=1\n").unwrap();
+    std::os::unix::fs::symlink(shared.join("real.env"), app_dir.join("linked.env")).unwrap();
+    std::fs::write(app_dir.join("sub/app.config"), "key=value\n").unwrap();
+    std::fs::write(app_dir.join("sub/settings.yaml"), "a: 1\n").unwrap();
+    // Fichier qui ne doit pas être découvert
+    std::fs::write(app_dir.join("data.bin"), "binary").unwrap();
+    // Fichier exclu
+    let vol_dir = app_dir.join("volumes");
+    std::fs::create_dir_all(&vol_dir).unwrap();
+    std::fs::write(vol_dir.join("ignored.yml"), "ignored: true\n").unwrap();
+
+    // Un chemin source existant requis par la validation Restic
+    let base_path = env.temp_dir.path().join("etc-config");
+    std::fs::create_dir_all(&base_path).unwrap();
+
+    config.settings.applications_root = env.temp_dir.path().join("opt");
+    config.profiles = vec![BackupProfile {
+        name: "configs".to_string(),
+        enabled: true,
+        profile_type: ProfileType::Restic,
+        schedule: None,
+        source: SourceConfig {
+            paths: Some(vec![base_path.clone()]),
+            restic_repository: Some(
+                env.temp_dir
+                    .path()
+                    .join("repo")
+                    .to_string_lossy()
+                    .to_string(),
+            ),
+            restic_password_file: Some(env.temp_dir.path().join("restic.pwd")),
+            config_files: Some(ConfigFilesConfig {
+                enabled: true,
+                patterns: None, // défauts
+                search_roots: Some(vec![env.temp_dir.path().join("opt")]),
+                exclude: Some(vec!["**/volumes/**".to_string()]),
+            }),
+            ..Default::default()
+        },
+        destination: DestinationConfig::default(),
+        compression: None,
+        retention: Some(RetentionPolicy {
+            daily: Some(7),
+            ..Default::default()
+        }),
+        validation: None,
+        application: None,
+    }];
+
+    let storage = env.storage();
+    let action = BackupAction::new(&env.executor, &storage, &env.lock_service, &env.notifier);
+
+    let count = action
+        .execute(&config, Some("configs"), false)
+        .expect("sauvegarde restic avec config_files");
+    assert_eq!(count, 1);
+
+    let calls = env.executor.get_calls();
+    let backup_call = calls
+        .iter()
+        .find(|c| c.command == "restic" && c.args.first().map(|a| a == "backup").unwrap_or(false))
+        .expect("appel restic backup attendu");
+
+    let args = &backup_call.args;
+    assert!(
+        args.iter().any(|a| a.ends_with("myapp/laravel.env")),
+        "laravel.env manquant: {:?}",
+        args
+    );
+    assert!(
+        args.iter().any(|a| a.ends_with("myapp/linked.env")),
+        "lien linked.env manquant: {:?}",
+        args
+    );
+    let target = std::fs::canonicalize(shared.join("real.env")).unwrap();
+    assert!(
+        args.iter().any(|a| a == &target.to_string_lossy()),
+        "cible du lien manquante: {:?}",
+        args
+    );
+}
+
+
 fn remote_storage() -> RemoteStorageConfig {
     RemoteStorageConfig {
         rclone_config: None,
